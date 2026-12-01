@@ -5,6 +5,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const {createStaticSender}=require('./static-files');
 const LobbyRules=require('./assets/lobby-rules');
+const VentRules=require('./assets/vent-rules');
 const {moderate:moderateChat}=require('./assets/chat-moderation');
 const { WebSocketServer, WebSocket } = require('./websocket');
 
@@ -16,6 +17,7 @@ const LANGUAGES_FILE = path.join(__dirname, 'languages.json');
 const rooms = new Map();
 const clients = new Map();
 const HANDOFF_LEASE_MS=6000;
+const RECONNECT_GRACE_MS=10000;
 const ROOM_REGIONS=new Set(['north-america','asia','europe']);
 const ROOM_LANGUAGES=new Set(['pt-BR','pt-PT','es','en','ru','ja']);
 const cleanRoomRegion=value=>ROOM_REGIONS.has(String(value||''))?String(value):'north-america';
@@ -57,6 +59,7 @@ function loadExclusiveRedeemCodes(value){
 }
 for(const item of EXCLUSIVE_COSMETIC_BY_ID.values())COSMETIC_ALLOWED[item.slot]?.add(item.id);
 function cleanCosmetics(input={}){const src=input&&typeof input==='object'?input:{};const out={};for(const key of Object.keys(DEFAULT_COSMETICS)){const id=String(src[key]||'none');out[key]=COSMETIC_ALLOWED[key].has(id)?id:'none'}return out}
+function randomBotCosmetics(){const out={};for(const slot of Object.keys(DEFAULT_COSMETICS)){const choices=[...COSMETIC_ALLOWED[slot]].filter(id=>id!=='none'&&!EXCLUSIVE_COSMETIC_BY_ID.has(id));out[slot]=choices.length&&Math.random()<0.68?choices[crypto.randomInt(choices.length)]:'none'}return out}
 function cleanExclusiveCosmeticIds(value){const src=Array.isArray(value)?value:[],out=[];for(const id0 of src){const id=String(id0||'');if(EXCLUSIVE_COSMETIC_BY_ID.has(id)&&!out.includes(id))out.push(id)}return out}
 function cleanRedeemedExclusiveCodes(value){const src=Array.isArray(value)?value:[],out=[];for(const code0 of src){const code=String(code0||'');if(/^[A-Za-z0-9]{10}$/.test(code)&&!out.includes(code))out.push(code)}return out}
 function cleanCosmeticsForClient(input,client){const out=cleanCosmetics(input),owned=new Set(client?.exclusiveCosmetics instanceof Set?[...client.exclusiveCosmetics]:cleanExclusiveCosmeticIds(client?.exclusiveCosmetics));for(const [slot,id] of Object.entries(out))if(EXCLUSIVE_COSMETIC_BY_ID.has(id)&&(!client?.accountId||!owned.has(id)))out[slot]='none';return out}
@@ -68,7 +71,7 @@ Object.assign(LIMITS,{allowMeetings:[0,1],childSmall:[0,1],childChance:[0,100],c
 const ROOM_MODES=new Set(['classic','esconde-esconde','batata-quente','mimica']);
 Object.assign(LIMITS,{hnsKillerVision:[260,1200],hnsCrewVision:[260,900],hnsAlertDuration:[1,3],hnsAlertInterval:[3,10],hnsStartDuration:[60,90],hnsFinalDuration:[30,60],hnsCrewSpeed:[120,300],hnsKillerSpeed:[310,400],hnsKillerFinalSpeed:[410,500],hnsVentUses:[1,5],hnsVentDuration:[1,10]});
 const MAP_IDS=new Set(['nave','nexus','kryos']);
-const DEFAULT_SETTINGS = {captainChance:0,captainMax:1,captainCooldown:20,mapId:'nave',kill:25,sab:30,meet:20,emergencyUses:1,speed:180,impVision:700,crewVision:520,discussion:25,voting:25,impostors:1,locMax:2,locChance:35,locCooldown:15,locDuration:40,sheriffCooldown:50,sheriffChance:35,sheriffMax:1,obsChance:0,obsMax:1,instructorChance:0,instructorMax:1,instructorCooldown:30,instructorMaxDistance:2000,guardianCooldown:35,guardianDuration:18,guardianChance:0,guardianMax:1,guardianImpostorVisible:1,cleanerChance:0,cleanerMax:1,cleanerCooldown:30,parasiteChance:0,parasiteMax:1,minerCooldown:10,minerChance:0,minerMax:1,minerHoles:5,morphChance:0,morphMax:1,morphCooldown:15,morphDuration:15,spectralChance:0,spectralMax:1,spectralCooldown:10,spectralDuration:25,paramedicChance:0,paramedicMax:1,paramedicCooldown:20,paramedicTasksPerUse:3,paramedicMaxUses:2,seerChance:0,seerMax:1,seerCooldown:25,seerDelay:2,noisyDuration:8,noisyChance:0,noisyMax:1,noisyImpostorVisible:1,judgeChance:0,judgeMax:1,judgeTaskPct:50,lazyChance:0,lazyMax:1,lazySlowdown:15,lazyTasks:2,delayedEnabled:0,delayedChance:35,delayedMax:1,delayedDuration:20,engVentDuration:30,engChance:25,engMax:1,engCooldown:15,marionCooldown:30,marionDuration:15,marionChance:25,marionMax:1,hunterChance:0,hunterMax:1,hunterTargetCooldown:10,ninjaChance:0,ninjaMax:1,ninjaCooldown:25,ninjaDuration:4,commsExpanded:0,actionDistance:1,commonTasks:2,mediumTasks:3,longTasks:2,renderDist:820};
+const DEFAULT_SETTINGS = {captainChance:0,captainMax:1,captainCooldown:20,mapId:'nave',kill:25,sab:30,meet:20,emergencyUses:1,speed:180,impVision:700,crewVision:520,discussion:25,voting:25,impostors:1,locMax:2,locChance:35,locCooldown:15,locDuration:40,sheriffCooldown:50,sheriffChance:35,sheriffMax:1,obsChance:0,obsMax:1,instructorChance:0,instructorMax:1,instructorCooldown:30,instructorMaxDistance:2000,guardianCooldown:35,guardianDuration:18,guardianChance:0,guardianMax:1,guardianImpostorVisible:1,cleanerChance:0,cleanerMax:1,cleanerCooldown:30,parasiteChance:0,parasiteMax:1,minerCooldown:10,minerChance:0,minerMax:1,minerHoles:5,morphChance:0,morphMax:1,morphCooldown:15,morphDuration:15,spectralChance:0, spectralMax:1,spectralCooldown:10,spectralDuration:25,paramedicChance:0,paramedicMax:1,paramedicCooldown:20,paramedicTasksPerUse:3,paramedicMaxUses:2,seerChance:0,seerMax:1,seerCooldown:25,seerDelay:2,noisyDuration:8,noisyChance:0,noisyMax:1,noisyImpostorVisible:1,judgeChance:0,judgeMax:1,judgeTaskPct:50,lazyChance:0,lazyMax:1,lazySlowdown:15,lazyTasks:2,delayedEnabled:0,delayedChance:35,delayedMax:1,delayedDuration:20,engVentDuration:30,engChance:25,engMax:1,engCooldown:15,marionCooldown:30,marionDuration:15,marionChance:25,marionMax:1,hunterChance:0,hunterMax:1,hunterTargetCooldown:10,ninjaChance:0,ninjaMax:1,ninjaCooldown:25,ninjaDuration:4,commsExpanded:0,actionDistance:1,commonTasks:2,mediumTasks:3,longTasks:2,renderDist:820};
 Object.assign(DEFAULT_SETTINGS,{hnsKillerId:'',hnsKillerVision:700,hnsCrewVision:900,hnsAlertDuration:2,hnsAlertInterval:6,hnsStartDuration:90,hnsFinalDuration:60,hnsCrewSpeed:180,hnsKillerSpeed:320,hnsKillerFinalSpeed:420,hnsVentUses:3,hnsVentDuration:5});
 Object.assign(DEFAULT_SETTINGS,{allowMeetings:1,childSmall:0,childChance:0,childMax:1,shifterChance:0,shifterMax:1,shifterCooldown:15});
 const BOT_NAMES_FALLBACK = Array.from({length:15},(_,i)=>`Tripulante ${i+1}`);
@@ -85,8 +88,8 @@ function ensureBotRoster(room){
   };
   for(let i=0;i<room.bots;i++){
     const current=room.botRoster[i];const currentName=current&&String(current.name||'').trim();
-    if(!currentName||used.has(nameKey(currentName))){room.botRoster[i]={id:`bot_${room.code}_${i+1}`,name:makeName()};}
-    else{room.botRoster[i]={id:`bot_${room.code}_${i+1}`,name:safeText(currentName,12,'Bot')};used.add(nameKey(room.botRoster[i].name));}
+    if(!currentName||used.has(nameKey(currentName))){room.botRoster[i]={id:`bot_${room.code}_${i+1}`,name:makeName(),cosmetics:current?.cosmetics?cleanCosmetics(current.cosmetics):randomBotCosmetics()};}
+    else{room.botRoster[i]={id:`bot_${room.code}_${i+1}`,name:safeText(currentName,12,'Bot'),cosmetics:current?.cosmetics?cleanCosmetics(current.cosmetics):randomBotCosmetics()};used.add(nameKey(room.botRoster[i].name));}
     const color=COLORS.includes(current?.color)&&!usedColors.has(current.color)?current.color:COLORS.find(c=>!usedColors.has(c));room.botRoster[i].color=color||COLORS[i%COLORS.length];usedColors.add(room.botRoster[i].color);
   }
   room.botRoster.length=room.bots;return room.botRoster;
@@ -109,7 +112,7 @@ function roomGestures(room){return room.gestures||(room.gestures=GestureRules.cr
 function sendGestures(room){const state=roomGestures(room),snapshot=room.lastSnapshot;if(!snapshot)return;for(const player of room.players){const client=clients.get(player.id);if(client)send(client.ws,{type:'gesture_state',round:room.round,gestures:GestureRules.view(state,player.id,snapshot,Date.now())})}}
 function sanitizeModeSnapshot(room,snapshot){if(room.mode!=='mimica')return snapshot;room.settings.commsExpanded=1;if(snapshot.cfg)snapshot.cfg.commsExpanded=1;if(snapshot.meeting){snapshot.meeting.chat=[];snapshot.meeting.chatCount=0}for(const ch of snapshot.chars||[])ch.bubble=null;GestureRules.sync(roomGestures(room),snapshot,Date.now());snapshot.gestures=roomGestures(room);snapshot.mimic=true;return snapshot}
 const MAP_SABOTAGE_DATA=(()=>{const source=fs.readFileSync(HTML_FILE,'utf8'),start=source.indexOf('const MAP_LIBRARY='),end=source.indexOf('\n};\nfunction loadMapSelection',start)+3;return require('node:vm').runInNewContext(source.slice(start,end)+';MAP_LIBRARY',{},{timeout:1000})})();
-const MAP_DOOR_CATALOG=Object.fromEntries(Object.entries(MAP_SABOTAGE_DATA).map(([id,map])=>[id,SabRules.catalog(map)]));
+const MAP_DOOR_CATALOG=Object.fromEntries(Object.entries(MAP_SABOTAGE_DATA).map(([id,map])=>{const catalog=SabRules.catalog(map);map.doors=catalog.doors;return[id,catalog]}));
 const Match=require('./server-match')({send,broadcast,clients,personalize:personalizeSnapshot,hostSnapshot:snapshotForNewHost,roomState:sendRoomState});
 const Deaths=require('./server-deaths')({send,clients,maps:MAP_SABOTAGE_DATA,ray:(...args)=>NewNeutrals.ray(...args)});
 const NewNeutrals=require('./server-neutrals')({maps:MAP_SABOTAGE_DATA,send,broadcast,clients,personalize:personalizeSnapshot,hostSnapshot:snapshotForNewHost,roomState:sendRoomState,finish:(room,result)=>{Deaths.ingest(room,room.lastSnapshot,room.lastSnapshot);return Match.lock(room,result)}});
@@ -118,7 +121,7 @@ const NEXUS_SENSORS=SurveillanceRules.definitions(MAP_SABOTAGE_DATA.nexus);
 function roomSurveillance(room){return room.surveillance||(room.surveillance={state:SurveillanceRules.create(),watchers:new Map(),motion:new Map(),motionAt:0,motionEpoch:-1,motionSeq:-1})}
 function surveillanceActor(room,id){const ch=room.lastSnapshot?.chars?.find(c=>c.id===id),motion=roomSurveillance(room).motion.get(id);return ch?{...ch,...(motion||{})}:null}
 function sensorTerminalAccess(room,id){
- if(room.settings.mapId!=='nexus'||room.mode==='esconde-esconde'||room.status!=='playing'||room.lastSnapshot?.state!=='playing'||room.lastSnapshot?.over)return false;
+ if(room.settings.mapId!=='nexus'||room.mode==='esconde-esconde'||room.status!=='playing'||!['playing','task','tool'].includes(room.lastSnapshot?.state)||room.lastSnapshot?.over)return false;
  const ch=surveillanceActor(room,id),map=MAP_SABOTAGE_DATA.nexus,st=map.stations.find(s=>s.id==='nexus_logs'),comm=map.rooms.find(r=>r.id==='comm');
  if(!ch?.alive||ch.ghost||ch.vent||ch.ventAnim||ch.controlledBy||ch.controlTargetId||ch.killDash||ch.morphTransition||ch.minerDig||!st)return false;
  const x=Number(ch.x),y=Number(ch.y)+4,range=[48,120,220][Math.max(0,Math.min(2,Number(room.settings.actionDistance)||0))];
@@ -142,7 +145,7 @@ function updateSurveillance(room,motion=null){
  if(motion){const epoch=room.authorityEpoch||0;if(s.motionEpoch!==epoch){s.motionEpoch=epoch;s.motionSeq=-1}const seq=Number(motion.seq);if(Number.isFinite(seq)&&seq<=s.motionSeq)return;if(Number.isFinite(seq))s.motionSeq=seq;
   for(const r of motion.chars){if(!snapshot.chars?.some(ch=>ch.id===r.id)||!Number.isFinite(r.x)||!Number.isFinite(r.y))continue;const entry={x:r.x,y:r.y};for(const key of ['alive','ghost','vent','ventAnim','teleportSeq'])if(Object.hasOwn(r,key))entry[key]=r[key];if(COLORS.includes(r.sensorColor)||r.sensorColor===SurveillanceRules.MASKED)entry.sensorColor=r.sensorColor;s.motion.set(r.id,entry)}s.motionAt=now;
  }else s.motion.clear();
- const chars=(snapshot.chars||[]).map(ch=>({...ch,...(s.motion.get(ch.id)||{})})),fresh=SurveillanceRules.sample(s.state,NEXUS_SENSORS,chars,{playing:room.status==='playing'&&snapshot.state==='playing'&&!snapshot.over&&!snapshot.meeting,masked:(room.mode==='mimica'||room.settings.commsExpanded===1)&&(snapshot.sab?.comms||0)>0,now,elapsedMs:Math.max(0,performance.now()-room.sensorStartedAt)});
+ const chars=(snapshot.chars||[]).map(ch=>({...ch,...(s.motion.get(ch.id)||{})})),fresh=SurveillanceRules.sample(s.state,NEXUS_SENSORS,chars,{playing:room.status==='playing'&&['playing','task','tool'].includes(snapshot.state)&&!snapshot.over&&!snapshot.meeting,masked:(room.mode==='mimica'||room.settings.commsExpanded===1)&&(snapshot.sab?.comms||0)>0,now,elapsedMs:Math.max(0,performance.now()-room.sensorStartedAt)});
  publishSensors(room,fresh);
 }
 function roomDoorControl(room){if(!room.doorControl||room.doorControl.mapId!==room.settings.mapId){room.doorControl=SabRules.create(room.settings.mapId);room.doorRepairs=new Map()}return room.doorControl}
@@ -192,7 +195,7 @@ function syncSheriffSnapshot(room,s){
   if(previous?.state==='playing'&&!before?.vent&&!before?.ventAnim)r.remaining=Math.max(0,r.remaining-dt);
   r.remaining=Math.max(r.remaining,Number(ch.netSheriffCd)||0);ch.netSheriffCd=r.remaining;r.gt=Number(s.gt)||0;
  }
- for(const [key,consumed]of room.sheriffConsumed||[]){const shield=s.guardianProtections?.[key];if(shield&&shield.ownerId===consumed.ownerId&&shield.targetId===consumed.targetId&&Number(shield.until)===Number(consumed.until))delete s.guardianProtections[key]}
+ for(const [key,consumed]of room.sheriffConsumed||[]){const shield=s.guardianProtections?.[key];if(shield&&((shield.id&&consumed.id&&shield.id===consumed.id)||(!shield.id&&!consumed.id&&shield.ownerId===consumed.ownerId&&shield.targetId===consumed.targetId&&Number(shield.until)===Number(consumed.until))))delete s.guardianProtections[key]}
  if(room.sheriffConsumed)for(const ch of s.chars||[])if(ch.guardianTargetId&&!Object.values(s.guardianProtections||{}).some(pr=>pr.ownerId===ch.id))ch.guardianTargetId=null;
 }
 function handleSheriffRequest(room,c,m){
@@ -204,11 +207,11 @@ function handleSheriffRequest(room,c,m){
  if(!actor?.alive||actor.role!=='crew'||actor.function!=='sheriff'||actor.vent||actor.ventAnim||actor.controlledBy||actor.controlTargetId||s.sab?.comms>0||!target?.alive||target.id===actor.id||target.vent||target.ventAnim||target.spectralInvisible)return reject();
  const records=sheriffRecords(room),previous=records.get(actor.id);
  if((actor.netSheriffCd||0)>0||previous&&(!previous.applied||previous.remaining>0)||Math.hypot(actor.x-target.x,actor.y-target.y)>[48,120,220][room.settings.actionDistance??1]||!NewNeutrals.ray(room,actor,target,s))return reject();
- const protections=Object.entries(s.guardianProtections||{}).filter(([,pr])=>pr.targetId===target.id),blocked=target.role==='imp'&&protections.some(([,pr])=>Number(pr.until)>Number(s.gt));
+ const protections=Object.entries(s.guardianProtections||{}).filter(([,pr])=>pr.targetId===target.id&&(pr.infinite===true||Number(pr.until)>Number(s.gt))),consumed=protections[0]||null,blocked=target.role==='imp'&&!!consumed;
  const record={id:crypto.randomBytes(16).toString('hex'),actorId:actor.id,targetId:target.id,actor:{id:actor.id,name:actor.name,color:actor.color,cosmetics:actor.cosmetics,x:actor.x,y:actor.y,alive:true,role:'crew',function:'sheriff'},outcome:blocked?'blocked':target.role==='imp'?'hit':'misfire',remaining:room.settings.sheriffCooldown,gt:Number(s.gt)||0,applied:false};
  if(requestId){room.sheriffRequestIds=room.sheriffRequestIds||new Map();room.sheriffRequestIds.set(actor.id,[...seen.slice(-63),requestId])}
  records.set(actor.id,record);actor.netSheriffCd=record.remaining;
- if(blocked){room.sheriffConsumed=room.sheriffConsumed||new Map();for(const [key,pr]of protections){room.sheriffConsumed.set(key,{...pr});delete s.guardianProtections[key]}for(const ch of s.chars)if(ch.guardianTargetId===target.id)ch.guardianTargetId=null}
+ if(blocked&&consumed){const [key,pr]=consumed;room.sheriffConsumed=room.sheriffConsumed||new Map();room.sheriffConsumed.set(key,{...pr});delete s.guardianProtections[key];const owner=s.chars.find(ch=>ch.id===pr.ownerId);if(owner&&!Object.values(s.guardianProtections||{}).some(other=>other.ownerId===pr.ownerId&&other.targetId===target.id&&(other.infinite===true||Number(other.until)>Number(s.gt))))owner.guardianTargetId=null}
  sendSheriffOrders(room);
 }
 function handleSabotageRequest(room,c,m){
@@ -216,11 +219,12 @@ function handleSabotageRequest(room,c,m){
  if(!classicRoom(room)||room.status!=='playing'||room.lastSnapshot?.state!=='playing')return;const actor=sabotageActor(room,c,m),state=roomDoorControl(room),now=Date.now(),cat=MAP_DOOR_CATALOG[room.settings.mapId];advanceRoomDoors(room);
  if(!actor||actor.role!=='imp'||(!actor.alive&&!actor.ghost)||actor.controlledBy||actor.killDash||actor.ninja&&actor.ninja.phase!=='away'||actor.minerDig||actor.morphTransition)return;
  if(m.sabotage==='doors'){
-  const group=cat.groups.find(g=>g.id===m.roomId),ids=group?.doorIds||[];
+  const groups=m.roomId==='*'?cat.groups:cat.groups.filter(g=>g.id===m.roomId),ids=groups.flatMap(g=>g.doorIds);
   // Do not close a physical gate around an occupant.
-  const occupied=ids.some(id=>{const d=cat.doors.find(d=>d.id===id);return d&&room.lastSnapshot.chars.some(ch=>ch.alive&&!ch.vent&&ch.x+11>d.x*48&&ch.x-11<(d.x+d.w)*48&&ch.y+6+9>d.y*48&&ch.y+6-9<(d.y+d.h)*48)});
-  if(!occupied&&SabRules.lock(state,cat,m.roomId,m.doorId,now))publishDoorControl(room);
- }else if(SabRules.reserve(state,String(m.sabotage),now,Number(room.lastSnapshot.sab?.cd)||0)){
+  const occupiedIds=ids.filter(id=>{if(state.locks[id])return false;const d=cat.doors.find(d=>d.id===id);return d&&room.lastSnapshot.chars.some(ch=>ch.alive&&!ch.vent&&ch.x+11>d.x*48&&ch.x-11<(d.x+d.w)*48&&ch.y+6+9>d.y*48&&ch.y+6-9<(d.y+d.h)*48)});
+  const criticalActive=!!state.main||['reactor','oxygen','lights','comms'].some(k=>(room.lastSnapshot.sab?.[k]||0)>0);
+  const closed=!criticalActive&&(m.roomId==='*'?SabRules.lockAll(state,cat,now,occupiedIds):SabRules.lock(state,cat,m.roomId,m.doorId,now,occupiedIds));if(closed)publishDoorControl(room);
+ }else if(!Object.keys(state.locks).length&&SabRules.reserve(state,String(m.sabotage),now,Number(room.lastSnapshot.sab?.cd)||0)){
   room.sabPendingActorId=actor.id;publishDoorControl(room);const host=clients.get(room.hostId);if(host)send(host.ws,{type:'sabotage_commit',round:room.round,requestId:state.revision,actorId:actor.id,sabotage:m.sabotage});
  }
 }
@@ -254,9 +258,7 @@ function cleanSettings(input={}, playerCount=15) {
   out.instructorMaxDistance=Math.min(2000,Math.max(100,Math.round(out.instructorMaxDistance/100)*100));
   out.hunterTargetCooldown=Math.min(25,Math.max(5,Math.round(out.hunterTargetCooldown/5)*5));
   out.hpPassCooldown=Math.min(out.hpPassCooldown,out.hpExplosion-1);
-  for(const role of NeutralRules.roles)out[role+'Chance']=out[role+'Chance']>0?100:0;
-  out.childMax=Math.min(out.childMax,out.neutrals);out.shifterMax=Math.min(out.shifterMax,out.neutrals);
-  out.neutrals=Math.min(out.neutrals,Math.floor(playerCount/3));out.jesterMax=Math.min(out.jesterMax,out.neutrals);out.workerMax=Math.min(out.workerMax,out.neutrals);out.pyromancerMax=Math.min(out.pyromancerMax,out.neutrals);
+  out.neutrals=Math.min(out.neutrals,Math.floor(playerCount/3));for(const role of NeutralRules.roles)out[role+'Max']=Math.min(out[role+'Max'],out.neutrals);
   out.impostors=Math.min(out.impostors,maxImpostorsForCount(playerCount));
   out.captainMax=Math.min(out.captainMax,Math.max(0,Math.min(15,playerCount)-out.impostors-out.neutrals));
   out.cleanerMax=Math.min(out.cleanerMax,out.impostors);
@@ -299,8 +301,8 @@ function pickColor(requested, room) {
 function resetLobbyExpiry(room,maxMs=600000){room.lobbyMaxMs=Math.max(1000,Number(maxMs)||600000);room.lobbyRemainingMs=room.lobbyMaxMs;room.createdAt=Date.now();room.lobbyExpiresAt=room.createdAt+room.lobbyRemainingMs;room.lobbyWarningAt=null}
 function pauseLobbyExpiry(room){if(!room||room.status!=='lobby')return;const now=Date.now();room.lobbyRemainingMs=Math.max(0,Number(room.lobbyExpiresAt||now)-now);room.lobbyExpiresAt=null}
 function resumeLobbyExpiry(room){if(!room||room.status!=='lobby')return;const remain=Math.max(0,Number(room.lobbyRemainingMs??room.lobbyMaxMs??600000));room.lobbyExpiresAt=Date.now()+remain}
-function roomPublic(room){ensureBotRoster(room);if(room.mode!=='esconde-esconde'||room.privacy!=='private'||![...room.players,...room.botRoster].some(p=>p.id===room.settings.hnsKillerId))room.settings.hnsKillerId='';const waiting=['lobby','countdown','loading'].includes(room.status),expires=waiting?(Number(room.lobbyExpiresAt)||null):null,remaining=expires?Math.max(0,expires-Date.now()):null;return {advancedBotIds:Gemini.botIds(room),code:room.code,hostId:room.hostId,privacy:room.privacy==='public'?'public':'private',mode:room.mode||'classic',authorityEpoch:room.authorityEpoch||0,authorityPending:!!room.authorityTransfer,size:room.size,bots:room.bots,region:cleanRoomRegion(room.region),language:cleanRoomLanguage(room.language),botRoster:room.botRoster.map(b=>({...b})),status:room.status,round:room.round,lobbyExpiresAt:expires,lobbyRemainingMs:remaining,lobbyWarningAt:room.lobbyWarningAt||null,settings:{...room.settings},lobby:room.status==='lobby'?LobbyRules.snapshot(room,Date.now()):null,players:room.players.map(p=>({id:p.id,name:p.name,color:p.color,ready:!!p.ready,cosmetics:cleanCosmetics(p.cosmetics)}))};}
-function sendRoomState(room){if(room.mode==='mimica')room.settings.commsExpanded=1;const pub=roomPublic(room);for(const p of room.players){const c=clients.get(p.id);if(c)send(c.ws,{type:'room_state',room:pub,youId:p.id})}}
+function roomPublic(room,recipientId){ensureBotRoster(room);if(room.mode!=='esconde-esconde'||room.privacy!=='private'||![...room.players,...room.botRoster].some(p=>p.id===room.settings.hnsKillerId))room.settings.hnsKillerId='';const waiting=['lobby','countdown','loading'].includes(room.status),expires=waiting?(Number(room.lobbyExpiresAt)||null):null,remaining=expires?Math.max(0,expires-Date.now()):null;return {advancedBotIds:Gemini.botIds(room),code:room.code,hostId:room.hostId,privacy:room.privacy==='public'?'public':'private',mode:room.mode||'classic',authorityEpoch:room.authorityEpoch||0,authorityPending:!!room.authorityTransfer,size:room.size,bots:room.bots,region:cleanRoomRegion(room.region),language:cleanRoomLanguage(room.language),botRoster:room.botRoster.map(b=>({...b})),status:room.status,round:room.round,lobbyExpiresAt:expires,lobbyRemainingMs:remaining,lobbyWarningAt:room.lobbyWarningAt||null,settings:{...room.settings},lobby:room.status==='lobby'?LobbyRules.snapshot(room,Date.now()):null,players:room.players.map(p=>({id:p.id,name:p.name,color:p.color,ready:!!p.ready,connected:!Number.isFinite(+p.disconnectedAt)||+p.disconnectedAt<=0,cosmetics:cleanCosmetics(p.cosmetics)}))};}
+function sendRoomState(room){if(room.mode==='mimica')room.settings.commsExpanded=1;for(const p of room.players){const c=clients.get(p.id);if(c)send(c.ws,{type:'room_state',room:roomPublic(room,p.id),youId:p.id})}}
 function roomFor(client){return client.roomCode?rooms.get(client.roomCode):null}
 function error(ws,message,extra={}){send(ws,{type:'room_error',message,...extra})}
 function roomListing(room){const current=room.players.length+room.bots;return {code:room.code,current,size:room.size,hostName:room.players.find(p=>p.id===room.hostId)?.name||'Host',region:cleanRoomRegion(room.region),language:cleanRoomLanguage(room.language),mode:room.mode||'classic',mapId:room.settings.mapId,impostors:room.mode==='batata-quente'?0:room.mode==='esconde-esconde'?1:room.settings.impostors,status:room.status,privacy:room.privacy==='public'?'public':'private',full:current>=room.size}}
@@ -360,7 +362,7 @@ function detachFromRoom(client,reason='leave'){
   const cancelled=invalidateCountdown(room);
   room.players=room.players.filter(p=>p.id!==client.id);if(room.rematchWaiters instanceof Set)room.rematchWaiters.delete(client.id);client.roomCode=null;client.rematchCode=null;client.rematchProfile=null;
   if(room.players.length===0){rooms.delete(room.code);send(client.ws,{type:'left'});return}
-  if(wasHost){room.hostId=room.players[0].id;prepareAuthorityTransfer(room)}
+  if(wasHost){const successor=room.players.find(p=>!Number.isFinite(+p.disconnectedAt)&&clients.has(p.id))||room.players[0];room.hostId=successor.id;prepareAuthorityTransfer(room)}
   pruneModeration(room);
   sendRoomState(room);evaluateModeration(room);
   if(cancelled)broadcast(room,{type:'countdown_cancelled',reason:'Um jogador saiu. A contagem foi cancelada.'});
@@ -422,7 +424,7 @@ function startGameNow(room, rematch=false){
   if(room.neutralPlanRound!==room.round+1)NewNeutrals.prepare(room);NewNeutrals.sendPlan(room);room.sheriffRecords=new Map();room.sheriffConsumed=new Map();room.sheriffRequestIds=new Map();
   room.countdownTimer=null;room.loadingTimer=null;room.doorControl=null;room.doorRepairs=new Map();room.status='playing';room.ending=null;room.roleRevision=0;room.sensorStartedAt=performance.now()+6000;room.gestures=GestureRules.create();room.lobbyExpiresAt=null;room.round++;room.lastSnapshot=null;room.surveillance=null;room.neutralLedger=null;room.neutralViews=null;room.meetingSerial=0;room.meetingEvent=null;room.captainRecords=new Map();room.captainPending=null;room.captainMeetings=new Map();room.failedAuthorities=new Map();room.aiCheckpoint=null;room.authorityTransfer=null;room.lastAuthorityAt=Date.now();room.ghostChatHistory=[];room.winner=null;room.endReason='';room.rematchPending=false;room.rematchLobby=false;room.countdownRoster=null;
   sendRoomState(room);
-  broadcast(room,{type:'game_start',room:roomPublic(room),round:room.round,rematch});
+  for(const player of room.players){const target=clients.get(player.id);if(target)send(target.ws,{type:'game_start',room:roomPublic(room,player.id),round:room.round,rematch})}
   return true;
 }
 function startGame(room, rematch=false, timings={}){
@@ -463,6 +465,60 @@ function rejectDuplicateAccountSlot(client){
   error(client.ws,'Esta conta já está participando de uma sala em outro dispositivo ou sessão.');
   return true;
 }
+
+function resumeDisconnectedPlayer(client, clientKey){
+  const now=Date.now();
+  for(const room of rooms.values()){
+    const player=room.players.find(p=>p.clientKey===clientKey&&Number.isFinite(+p.disconnectedAt)&&now-(+p.disconnectedAt)<=RECONNECT_GRACE_MS);
+    if(!player)continue;
+    const stableId=player.id;
+    // A identidade original é reutilizada: snapshots e referências de função não precisam ser reescritos.
+    if(clients.has(stableId))return null;
+    clients.delete(client.id);
+    client.id=stableId;clients.set(stableId,client);
+    delete player.disconnectedAt;player.ready=false;
+    client.roomCode=room.code;client.name=player.name;client.color=player.color;
+    let hostChanged=false;
+    const formerHost=room.players.find(candidate=>candidate.id===room.hostId);
+    if(room.hostId!==client.id&&formerHost&&Number.isFinite(+formerHost.disconnectedAt)){
+      room.hostId=client.id;prepareAuthorityTransfer(room);hostChanged=true;
+    }
+    send(client.ws,{type:'welcome',id:client.id,resumed:true,roomCode:room.code});
+    sendRoomState(room);
+    if(room.lastSnapshot){
+      if(room.hostId===client.id)sendAuthorityCheckpoint(room,client);
+      else send(client.ws,{type:'snapshot',snapshot:room.lastSnapshot});
+    }
+    if(hostChanged)broadcast(room,{type:'host_changed',hostId:room.hostId});
+    broadcast(room,{type:'player_reconnected',playerId:client.id,name:player.name});
+    return room;
+  }
+  return null;
+}
+function retainDisconnectedPlayer(client){
+  const room=roomFor(client);
+  if(!room||room.status==='ended')return false;
+  const player=room.players.find(p=>p.id===client.id);
+  if(!player)return false;
+  player.disconnectedAt=Date.now();
+  player.ready=false;
+  clients.delete(client.id);
+  const wasHost=room.hostId===client.id;
+  let nextHost=null;
+  if(wasHost){
+    nextHost=room.players.find(candidate=>candidate.id!==client.id&&!Number.isFinite(+candidate.disconnectedAt)&&clients.has(candidate.id))||null;
+    if(nextHost){room.hostId=nextHost.id;prepareAuthorityTransfer(room)}
+  }
+  sendRoomState(room);
+  if(nextHost){
+    const nextClient=clients.get(nextHost.id);
+    if(room.status!=='lobby'&&room.status!=='countdown'&&room.status!=='loading'&&room.lastSnapshot&&nextClient)sendAuthorityCheckpoint(room,nextClient);
+    broadcast(room,{type:'host_changed',hostId:room.hostId});
+  }
+  broadcast(room,{type:'player_disconnected',playerId:client.id,name:player.name,graceMs:RECONNECT_GRACE_MS});
+  return true;
+}
+
 function handle(ws, raw, timings={}){
   const c=ws.client;
   let m;try{m=JSON.parse(raw.toString())}catch{return error(ws,'Mensagem inválida.')}
@@ -471,7 +527,8 @@ function handle(ws, raw, timings={}){
     if(c.id)return;
     c.id='p_'+crypto.randomBytes(8).toString('hex');c.checkpointProtocol=m.checkpointProtocol===1;c.name=safeText(m.name);{const requested=normalizeColor(m.color);c.color=COLORS.includes(requested)?requested:'azul'}
     const rawKey=String(m.clientKey||'').trim();c.clientKey=/^[A-Za-z0-9_-]{12,96}$/.test(rawKey)?rawKey:c.id;clients.set(c.id,c);
-    send(ws,{type:'welcome',id:c.id});return;
+    if(resumeDisconnectedPlayer(c,c.clientKey))return;
+    send(ws,{type:'welcome',id:c.id,resumed:false});if(m.createRoom&&typeof m.createRoom==='object')handle(ws,Buffer.from(JSON.stringify({...m.createRoom,type:'create_room'})),timings);return;
   }
   if(m.type==='ping'){send(ws,{type:'pong',echo:Number(m.echo)||0,t:Date.now()});return}
   if(!c.id)return error(ws,'Conecte-se primeiro ao servidor.');
@@ -483,14 +540,14 @@ function handle(ws, raw, timings={}){
     const code=makeCode();
     const region=cleanRoomRegion(m.region),language=cleanRoomLanguage(m.language);
     const room={code,hostId:c.id,authorityEpoch:0,authorityTransfer:null,aiCheckpoint:null,lastAuthorityAt:0,size,bots,region,language,privacy:m.privacy==='public'?'public':'private',mode:ROOM_MODES.has(m.mode)?m.mode:'classic',status:'lobby',round:0,settings:cleanSettings(m.settings,size),players:[],lastSnapshot:null,ghostChatHistory:[],createdAt:Date.now(),lobbyMaxMs:Math.max(1000,Number(timings.lobbyMaxMs)||600000),lobbyRemainingMs:0,lobbyExpiresAt:null,countdownToken:0,countdownTimer:null,loadingTimer:null,countdownRoster:null,rematchPending:false,rematchLobby:false,rematchWaiters:new Set(),botRoster:[],botNameSeq:0,banned:new Set(),modVotes:new Map(),modStateSig:''};resetLobbyExpiry(room,room.lobbyMaxMs);
-    room.players.push({id:c.id,name:safeText(m.name||c.name),color:pickColor(m.color||c.color,room),ready:false,cosmetics:cleanCosmeticsForClient(m.cosmetics,c)});
+    room.players.push({id:c.id,clientKey:c.clientKey,name:safeText(m.name||c.name),color:pickColor(m.color||c.color,room),ready:false,cosmetics:cleanCosmeticsForClient(m.cosmetics,c)});
     c.name=room.players[0].name;c.color=room.players[0].color;c.roomCode=code;rooms.set(code,room);
     sendRoomState(room);return;
   }
   if(m.type==='list_rooms'){
     if(!ROOM_REGIONS.has(m.region)||!ROOM_LANGUAGES.has(m.language)||!ROOM_MODES.has(m.mode)||(m.mapId&&m.mapId!=='all'&&!MAP_IDS.has(m.mapId)))return send(ws,{type:'room_list',requestId:m.requestId,rooms:[],message:'Filtros de sala inválidos.'});
     const banKey=moderationBanKey(c);
-    const available=[...rooms.values()].filter(room=>publicRoomCompatible(room,m)&&['lobby','countdown','loading'].includes(room.status)&&(!room.lobbyExpiresAt||room.lobbyExpiresAt>Date.now())&&!(banKey&&room.banned?.has(banKey))).map(roomListing);
+    const available=[...rooms.values()].filter(room=>publicRoomCompatible(room,m)&&['lobby','countdown','loading'].includes(room.status)&&room.players.length+room.bots<room.size&&(!room.lobbyExpiresAt||room.lobbyExpiresAt>Date.now())&&!(banKey&&room.banned?.has(banKey))).slice(0,5).map(roomListing);
     send(ws,{type:'room_list',requestId:m.requestId,rooms:available});return;
   }
   if(m.type==='room_info'){
@@ -515,7 +572,7 @@ function handle(ws, raw, timings={}){
     if(!['lobby','countdown','loading'].includes(room.status)||room.lobbyExpiresAt&&room.lobbyExpiresAt<=Date.now())return error(ws,'Esta sala já começou ou foi encerrada.');
     if(room.players.length+room.bots>=room.size)return error(ws,'Sala lotada. O host precisa remover bots para liberar uma vaga.');
     const cancelled=invalidateCountdown(room);
-    const player={id:c.id,name:safeText(m.name||c.name),color:pickColor(m.color||c.color,room),ready:false,cosmetics:cleanCosmeticsForClient(m.cosmetics,c)};
+    const player={id:c.id,clientKey:c.clientKey,name:safeText(m.name||c.name),color:pickColor(m.color||c.color,room),ready:false,cosmetics:cleanCosmeticsForClient(m.cosmetics,c)};
     room.players.push(player);c.name=player.name;c.color=player.color;c.roomCode=code;c.rematchCode=null;c.rematchProfile=null;
     sendRoomState(room);
     if(cancelled)broadcast(room,{type:'countdown_cancelled',reason:'Um jogador entrou. A contagem foi cancelada.'});
@@ -532,7 +589,7 @@ function handle(ws, raw, timings={}){
     if(rematchRoom.players.some(p=>p.id===c.id)){c.roomCode=code;c.rematchCode=null;c.rematchProfile=null;sendRoomState(rematchRoom);return}
     if(rematchRoom.players.length+rematchRoom.bots>=rematchRoom.size)return error(ws,'Sala lotada. O host precisa remover bots para liberar uma vaga.');
     const saved=c.rematchProfile&&typeof c.rematchProfile==='object'?c.rematchProfile:{};
-    const player={id:c.id,name:safeText(saved.name||c.name),color:pickColor(saved.color||c.color,rematchRoom),ready:false,cosmetics:cleanCosmeticsForClient(saved.cosmetics,c)};
+    const player={id:c.id,clientKey:c.clientKey,name:safeText(saved.name||c.name),color:pickColor(saved.color||c.color,rematchRoom),ready:false,cosmetics:cleanCosmeticsForClient(saved.cosmetics,c)};
     rematchRoom.players.push(player);c.name=player.name;c.color=player.color;c.roomCode=code;c.rematchCode=null;c.rematchProfile=null;
     sendRoomState(rematchRoom);return;
   }
@@ -726,7 +783,7 @@ function handle(ws, raw, timings={}){
     if(action==='hp_pass'&&room.mode!=='batata-quente')return;
     if(room.mode==='esconde-esconde'&&action==='task_complete'&&room.lastSnapshot?.hns?.phase==='final')return;
     if(room.mode==='esconde-esconde'&&!new Set(['input','kill','vent_enter','vent_move','vent_exit','task_complete','decon_button']).has(action))return;if(room.mode==='batata-quente'&&!['input','hp_pass','task_complete','decon_button'].includes(action))return;const allowed=new Set(['reactor_hold','hp_pass','kill','report','emergency','locator','sheriff_shoot','delayed_mark','parasite_infect','mine_dig','mine_enter','morph','spectral_toggle','instructor_select','instructor_mark','clean_body','revive_body','seer_inspect','control','control_release','hunter_target','guardian_protect','sabotage','vent_enter','vent_move','vent_exit','task_complete','vote','chat','decon_button']);if(!allowed.has(action))return;
-    if(['vent_enter','vent_move','vent_exit'].includes(action)&&classicRoom(room)){const actor=room.lastSnapshot?.chars.find(ch=>ch.id===c.id),body=room.lastSnapshot?.chars.find(ch=>ch.id===actor?.controlTargetId)||actor,map=MAP_SABOTAGE_DATA[room.settings.mapId];if(!body?.alive)return;if(action!=='vent_exit'&&!(body.role==='imp'||body.role==='crew'&&body.function==='engineer'||body.role==='neutral'&&body.function==='jester'))return;if(action==='vent_enter'){const v=map.vents.find(v=>v.id===m.ventId);if(!v||body.vent||body.ventAnim||(body.ventCd||0)>0||body.function==='engineer'&&((body.engVentCd||0)>0||room.lastSnapshot.sab.comms>0)||Math.hypot(body.x-(v.x+.5)*48,body.y+4-(v.y+.5)*48)>[48,120,220][room.settings.actionDistance??1])return}if(action==='vent_move'&&!map.ventLinks.some(([a,b])=>a===body.vent&&b===m.ventId||b===body.vent&&a===m.ventId))return;}
+    if(['vent_enter','vent_move','vent_exit'].includes(action)&&classicRoom(room)){const actor=room.lastSnapshot?.chars.find(ch=>ch.id===c.id),body=room.lastSnapshot?.chars.find(ch=>ch.id===actor?.controlTargetId)||actor,map=MAP_SABOTAGE_DATA[room.settings.mapId];if(!body?.alive)return;if(action!=='vent_exit'&&!(body.role==='imp'||body.role==='crew'&&body.function==='engineer'||body.role==='neutral'&&body.function==='jester'))return;if(action==='vent_enter'){const v=map.vents.find(v=>v.id===m.ventId);if(!v||body.vent||body.ventAnim||(body.ventCd||0)>0||body.function==='engineer'&&((body.engVentCd||0)>0||room.lastSnapshot.sab.comms>0)||Math.hypot(body.x-(v.x+.5)*48,body.y+4-(v.y+.5)*48)>[48,120,220][room.settings.actionDistance??1])return}if(action==='vent_move'&&!VentRules.allowed(map.vents,map.ventLinks,body,m.ventId))return;}
     if(action==='chat'){if(room.mode==='mimica')return;if(room.lastSnapshot?.state!=='meeting'||!['discuss','vote','result'].includes(room.lastSnapshot?.meeting?.phase)||!snapshotAlive(room,c.id))return;const now=Date.now();if(now-(c.lastMeetingChatAt||0)<3000)return;c.lastMeetingChatAt=now}
     const host=clients.get(room.hostId);if(!host)return;
     const allowedData={command:action,playerId:c.id};
@@ -781,7 +838,51 @@ function parseCookies(req){const out={};for(const part of String(req.headers.coo
 function sessionCookie(req,token,maxAge=ACCOUNT_SESSION_MAX_AGE){const secure=String(req.headers['x-forwarded-proto']||'').split(',')[0].trim()==='https'||!!req.socket?.encrypted;return `${ACCOUNT_SESSION_COOKIE}=${encodeURIComponent(token||'')}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${Math.max(0,Math.floor(maxAge))}${secure?'; Secure':''}`}
 function readJsonBody(req,maxBytes=64*1024){return new Promise((resolve,reject)=>{let total=0,parts=[];req.on('data',chunk=>{total+=chunk.length;if(total>maxBytes){reject(Object.assign(new Error('Corpo muito grande'),{status:413}));req.destroy();return}parts.push(chunk)});req.on('end',()=>{try{resolve(parts.length?JSON.parse(Buffer.concat(parts).toString('utf8')):{})}catch{reject(Object.assign(new Error('JSON inválido'),{status:400}))}});req.on('error',reject)})}
 function cleanAccountKeys(input){const out={};const src=input&&typeof input==='object'?input:{};for(const key of ACCOUNT_KEY_ACTIONS){const v=src[key];if(v===null)out[key]=null;else if(typeof v==='string'&&v.length<=40&&/^[A-Za-z0-9]+$/.test(v))out[key]=v}return out}
-function cleanAccountProfile(input={},protectedInput=null){const src=input&&typeof input==='object'?input:{};const protectedSrc=protectedInput&&typeof protectedInput==='object'?protectedInput:src;const personal=src.personalSettings&&typeof src.personalSettings==='object'?src.personalSettings:{};const room=src.roomSettings&&typeof src.roomSettings==='object'?src.roomSettings:{};const size=Math.min(15,Math.max(4,Math.round(Number(room.size)||10)));const bots=Math.min(size-1,Math.max(0,Math.round(Number(room.bots)||0)));const exclusiveCosmetics=cleanExclusiveCosmeticIds(protectedSrc.exclusiveCosmetics),owned=new Set(exclusiveCosmetics),cosmetics=cleanCosmetics(src.cosmetics);for(const [slot,id] of Object.entries(cosmetics))if(EXCLUSIVE_COSMETIC_BY_ID.has(id)&&!owned.has(id))cosmetics[slot]='none';return {name:safeText(src.name,12,'Você'),color:COLORS.includes(normalizeColor(src.color))?normalizeColor(src.color):'azul',cosmetics,exclusiveCosmetics,redeemedExclusiveCodes:cleanRedeemedExclusiveCodes(protectedSrc.redeemedExclusiveCodes),personalSettings:{volume:Math.min(2,Math.max(0,Number.isFinite(Number(personal.volume))?Number(personal.volume):1)),keys:cleanAccountKeys(personal.keys),streamerMode:personal.streamerMode===true,orientation:personal.orientation==='landscape'?'landscape':'portrait',uiSize:personal.uiSize!==null&&personal.uiSize!==''&&Number.isFinite(Number(personal.uiSize))?Math.min(100,Math.max(10,Math.round(Number(personal.uiSize)/5)*5)):50,language:ROOM_LANGUAGES.has(String(personal.language||''))?String(personal.language):'pt-BR'},roomSettings:{mode:ROOM_MODES.has(room.mode)?room.mode:'classic',privacy:room.privacy==='public'?'public':'private',region:ROOM_REGIONS.has(room.region)?room.region:'',language:ROOM_LANGUAGES.has(room.language)?room.language:'',mapId:MAP_IDS.has(String(room.mapId||''))?String(room.mapId):'nave',size,bots,cfg:cleanSettings(room.cfg&&typeof room.cfg==='object'?room.cfg:{},size)}}}
+function cleanCustomPresetSpaces(input){
+  const spaces=Array.isArray(input)?input:[];
+  return Array.from({length:3},(_,index)=>{
+    const raw=spaces[index];
+    if(!raw||typeof raw!=='object'||!raw.snapshot||typeof raw.snapshot!=='object')return null;
+    const snapshot=raw.snapshot,size=Math.min(15,Math.max(4,Math.round(Number(snapshot.size)||10))),bots=Math.min(size-1,Math.max(0,Math.round(Number(snapshot.bots)||0))),cfg=cleanSettings(snapshot.cfg&&typeof snapshot.cfg==='object'?snapshot.cfg:{},size);
+    delete cfg.mapId;
+    return {
+      name:safeText(raw.name,30,`Espaço ${index+1}`),
+      description:safeText(raw.description,50,''),
+      snapshot:{
+        mapId:MAP_IDS.has(String(snapshot.mapId||''))?String(snapshot.mapId):'nave',
+        size,bots,
+        region:ROOM_REGIONS.has(snapshot.region)?snapshot.region:'',
+        language:ROOM_LANGUAGES.has(snapshot.language)?snapshot.language:'',
+        cfg
+      }
+    };
+  });
+}
+function cleanAccountProfile(input={},protectedInput=null){
+  const src=input&&typeof input==='object'?input:{},protectedSrc=protectedInput&&typeof protectedInput==='object'?protectedInput:src,personal=src.personalSettings&&typeof src.personalSettings==='object'?src.personalSettings:{},room=src.roomSettings&&typeof src.roomSettings==='object'?src.roomSettings:{};
+  const size=Math.min(15,Math.max(4,Math.round(Number(room.size)||10))),bots=Math.min(size-1,Math.max(0,Math.round(Number(room.bots)||0)));
+  const exclusiveCosmetics=cleanExclusiveCosmeticIds(protectedSrc.exclusiveCosmetics),owned=new Set(exclusiveCosmetics),cosmetics=cleanCosmetics(src.cosmetics);
+  for(const [slot,id] of Object.entries(cosmetics))if(EXCLUSIVE_COSMETIC_BY_ID.has(id)&&!owned.has(id))cosmetics[slot]='none';
+  return {
+    name:safeText(src.name,12,'Você'),
+    color:COLORS.includes(normalizeColor(src.color))?normalizeColor(src.color):'azul',
+    cosmetics,exclusiveCosmetics,redeemedExclusiveCodes:cleanRedeemedExclusiveCodes(protectedSrc.redeemedExclusiveCodes),
+    personalSettings:{
+      volume:Math.min(2,Math.max(0,Number.isFinite(Number(personal.volume))?Number(personal.volume):1)),
+      keys:cleanAccountKeys(personal.keys),streamerMode:personal.streamerMode===true,
+      orientation:personal.orientation==='landscape'?'landscape':'portrait',
+      uiSize:personal.uiSize!==null&&personal.uiSize!==''&&Number.isFinite(Number(personal.uiSize))?Math.min(100,Math.max(10,Math.round(Number(personal.uiSize)/5)*5)):50,
+      language:ROOM_LANGUAGES.has(String(personal.language||''))?String(personal.language):'pt-BR'
+    },
+    roomSettings:{
+      mode:ROOM_MODES.has(room.mode)?room.mode:'classic',privacy:room.privacy==='public'?'public':'private',
+      region:ROOM_REGIONS.has(room.region)?room.region:'',language:ROOM_LANGUAGES.has(room.language)?room.language:'',
+      mapId:MAP_IDS.has(String(room.mapId||''))?String(room.mapId):'nave',size,bots,
+      cfg:cleanSettings(room.cfg&&typeof room.cfg==='object'?room.cfg:{},size)
+    },
+    customPresets:cleanCustomPresetSpaces(src.customPresets)
+  };
+}
 function createAccountService(opts={}){
   const supabaseUrl=String(opts.supabaseUrl||process.env.SUPABASE_URL||'').replace(/\/+$/,'');
   const supabaseSecretKey=String(opts.supabaseSecretKey||process.env.SUPABASE_SECRET_KEY||'').trim();
@@ -887,13 +988,13 @@ function createGameServer(opts={}){
     res.writeHead(404,{'content-type':'text/plain; charset=utf-8'});res.end('Não encontrado');
   });
   const wss=new WebSocketServer({server,maxPayload:2*1024*1024});
-  const lobbySweep=setInterval(()=>{const now=Date.now();for(const [code,room] of rooms){advanceAuthorityLease(room,now);advanceRoomDoors(room);const expires=Number(room.lobbyExpiresAt);if(room.status==='lobby'&&expires>now&&expires-now<=60000&&!room.lobbyWarningAt){room.lobbyWarningAt=now;broadcast(room,{type:'lobby_expiry_warning',code:room.code,epoch:room.createdAt})}if(!['lobby','countdown','loading'].includes(room.status)||!Number.isFinite(expires)||expires>now)continue;if(room.countdownTimer)clearTimeout(room.countdownTimer);if(room.loadingTimer)clearTimeout(room.loadingTimer);room.countdownTimer=null;room.loadingTimer=null;const message='A Sala de Espera expirou após 10 minutos sem iniciar uma partida.';for(const p of [...room.players]){const cl=clients.get(p.id);if(!cl)continue;send(cl.ws,{type:'room_expired',code,message});cl.roomCode=null;cl.rematchCode=null;cl.rematchProfile=null}rooms.delete(code)}},Math.max(100,Math.min(1000,Number(opts.lobbySweepMs)||500)));
+  const lobbySweep=setInterval(()=>{const now=Date.now();for(const [code,room] of rooms){advanceAuthorityLease(room,now);advanceRoomDoors(room);for(const p of [...room.players])if(Number.isFinite(+p.disconnectedAt)&&now-(+p.disconnectedAt)>=RECONNECT_GRACE_MS)detachFromRoom({id:p.id,roomCode:room.code,ws:null,roomCode:room.code},'disconnect_timeout');const expires=Number(room.lobbyExpiresAt);if(room.status==='lobby'&&expires>now&&expires-now<=60000&&!room.lobbyWarningAt){room.lobbyWarningAt=now;broadcast(room,{type:'lobby_expiry_warning',code:room.code,epoch:room.createdAt})}if(!['lobby','countdown','loading'].includes(room.status)||!Number.isFinite(expires)||expires>now)continue;if(room.countdownTimer)clearTimeout(room.countdownTimer);if(room.loadingTimer)clearTimeout(room.loadingTimer);room.countdownTimer=null;room.loadingTimer=null;const message='A Sala de Espera expirou após 10 minutos sem iniciar uma partida.';for(const p of [...room.players]){const cl=clients.get(p.id);if(!cl)continue;send(cl.ws,{type:'room_expired',code,message});cl.roomCode=null;cl.rematchCode=null;cl.rematchProfile=null}rooms.delete(code)}},Math.max(100,Math.min(1000,Number(opts.lobbySweepMs)||500)));
   const lobbyMovement=setInterval(()=>{const now=Date.now();for(const room of rooms.values())if(room.status==='lobby'&&room.players.length&&LobbyRules.tick(room,now))broadcast(room,{type:'lobby_motion',code:room.code,lobby:LobbyRules.snapshot(room,now)})},66);
   wss.on('connection',(ws,req)=>{
     ws.client={id:null,roomCode:null,name:'Tripulante',color:'azul',clientKey:null,accountId:null,exclusiveCosmetics:new Set(),ws};
     const accountReady=accountService.accountFromRequest(req).then(auth=>{ws.client.accountId=auth?.account?.id||null;ws.client.exclusiveCosmetics=new Set(cleanExclusiveCosmeticIds(auth?.account?.profile?.exclusiveCosmetics))}).catch(err=>{ws.client.accountId=null;ws.client.exclusiveCosmetics=new Set();console.warn('Falha ao identificar conta no WebSocket:',err.message)});
     ws.on('message',data=>{accountReady.then(()=>handle(ws,data,{countdownMs:opts.countdownMs??5000,loadingMs:opts.loadingMs??1200,lobbyMaxMs:opts.lobbyMaxMs??600000})).catch(()=>handle(ws,data,{countdownMs:opts.countdownMs??5000,loadingMs:opts.loadingMs??1200,lobbyMaxMs:opts.lobbyMaxMs??600000}))});
-    ws.on('close',()=>{const c=ws.client;if(c.id){detachFromRoom(c,'disconnect');clients.delete(c.id)}});
+    ws.on('close',()=>{const c=ws.client;if(c.id){if(!retainDisconnectedPlayer(c))detachFromRoom(c,'disconnect');clients.delete(c.id)}});
     ws.on('error',()=>{});
   });
   server.listen(port,host);

@@ -13,9 +13,10 @@ test('cliente não-host usa previsão local em vez de bloquear updatePlayer', ()
 });
 
 test('inputs têm sequência e o host devolve ACK nos snapshots', () => {
-  assert.match(html, /const inputSeq=\+\+NET\.inputSeq;netSend\(\{type:'input',x:v\.x,y:v\.y,inputSeq\}\)/);
+  assert.match(html, /if\(v\.x===NET\.lastInputX&&v\.y===NET\.lastInputY&&now-NET\.lastInputAt<120\)return;const inputSeq=\+\+NET\.inputSeq/);
   assert.match(server, /inputSeq:Math\.max\(0,Math\.floor\(Number\(m\.inputSeq\)\|\|0\)\)/);
-  assert.match(html, /ch\.netInputAck=Math\.max\(ch\.netInputAck\|\|0,inputSeq\)/);
+  assert.match(html, /if\(inputSeq<=\(ch\.netInputAck\|\|0\)\)return;NET\.remoteInputs\.set\(ch\.id/);
+  assert.match(html, /if\(!hard&&ack<NET\.inputAck\)return/);
   assert.match(html, /netInputAck:c\.netInputAck\|\|0/);
 });
 

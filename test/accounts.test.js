@@ -64,6 +64,27 @@ test('contas opcionais usam Supabase, hash scrypt, sessão HttpOnly e isolamento
   const after=await fetch(base+'/api/account/me',{headers:{cookie:loginCookie}});assert.equal(after.status,401);
 });
 
+test('três espaços personalizados são sanitizados e sincronizados no perfil de conta',async t=>{
+  const {app,base}=await start();t.after(async()=>{try{await close(app)}catch{}});
+  const preview=await (await fetch(base+'/api/account/id-preview')).json(),password='SenhaSegura-123!';
+  const created=await fetch(base+'/api/account/create',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({password,idPreviewToken:preview.token,profile:{roomSettings:{mode:'mimica',privacy:'public'},customPresets:[
+    {name:'Meu espaço',description:'D'.repeat(65),snapshot:{mapId:'nexus',size:12,bots:4,region:'asia',language:'ja',mode:'mimica',privacy:'public',cfg:{kill:45,speed:210}}},
+    {name:'Segundo',description:'Duplas',snapshot:{mapId:'kryos',size:8,bots:1,cfg:{kill:30}}},
+    null
+  ]}})});
+  assert.equal(created.status,201);const createdBody=await created.json(),slots=createdBody.account.profile.customPresets,cookie=cookiePair(created);
+  assert.equal(slots.length,3);assert.equal(slots[0].name,'Meu espaço');assert.equal(slots[0].description.length,50);
+  assert.equal(slots[0].snapshot.mapId,'nexus');assert.equal(slots[0].snapshot.size,12);assert.equal(slots[0].snapshot.cfg.kill,45);
+  assert.equal(Object.hasOwn(slots[0].snapshot,'mode'),false);assert.equal(Object.hasOwn(slots[0].snapshot,'privacy'),false);assert.equal(slots[2],null);
+  assert.equal(createdBody.account.profile.roomSettings.mode,'mimica');assert.equal(createdBody.account.profile.roomSettings.privacy,'public');
+  const patch=await fetch(base+'/api/account/profile',{method:'PATCH',headers:{'content-type':'application/json',cookie},body:JSON.stringify({profile:{...createdBody.account.profile,customPresets:[slots[1],null,slots[0]]}})});
+  assert.equal(patch.status,200);
+  const login=await fetch(base+'/api/account/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({id:createdBody.account.id,password})});
+  assert.equal(login.status,200);const secondDevice=cookiePair(login),restored=await fetch(base+'/api/account/me',{headers:{cookie:secondDevice}});
+  assert.equal(restored.status,200);const synced=(await restored.json()).account.profile.customPresets;
+  assert.equal(synced.length,3);assert.equal(synced[0].name,'Segundo');assert.equal(synced[1],null);assert.equal(synced[2].name,'Meu espaço');
+});
+
 test('interface de conta mostra nome somente leitura, alterna senha e mantém redes sociais no fim da tela inicial',()=>{
   const fs=require('node:fs');const path=require('node:path');
   const html=fs.readFileSync(path.join(__dirname,'..','index.html'),'utf8');
@@ -76,6 +97,24 @@ test('interface de conta mostra nome somente leitura, alterna senha e mantém re
   assert.match(html,/function accountSetPasswordVisible\(/);
   assert.match(html,/\.menuSocial\{position:static/);
   assert.doesNotMatch(html,/leaderboard|ranking|líderes/i);
+});
+
+test('interface de espaços oferece três slots, persistência de convidado e proteção de modo e privacidade ao carregar',()=>{
+  const fs=require('node:fs');const path=require('node:path');
+  const html=fs.readFileSync(path.join(__dirname,'..','index.html'),'utf8');
+  assert.match(html,/const CUSTOM_SPACE_COUNT=3/);
+  assert.match(html,/id="customSpacesGrid"/);
+  assert.match(html,/Gerenciar espaços/);
+  assert.match(html,/descInput\.maxLength=50/);
+  assert.match(html,/count\.textContent=descInput\.value\.length\+'\/50'/);
+  assert.match(html,/window\.confirm\(`Substituir/);
+  assert.match(html,/window\.confirm\(`Apagar/);
+  assert.match(html,/localStorage\.setItem\('navezero_custom_presets_v1'/);
+  assert.match(html,/localStorage\.getItem\('navezero_custom_presets_v1'/);
+  const load=html.slice(html.indexOf('function applyCustomPreset(index)'),html.indexOf('function accountReadGuestCfg()'));
+  assert.match(load,/Object\.assign\(CFG,snapshot\.cfg\)/);
+  assert.doesNotMatch(load,/snapshot\.(?:mode|privacy)|HNS\.selectMode|NET\.room\.privacy\s*=|NET\.room\.mode\s*=/);
+  assert.match(html,/img\.src=CUSTOM_SPACE_ART/);
 });
 
 

@@ -1,6 +1,6 @@
 # NAVE ZERO ONLINE — RESUMO DO JOGO
 
-**Versão de referência: 0.4b-s2**
+**Versão de referência: 0.4b-s8**
 
 Nave Zero Online é um jogo independente de dedução social, tarefas, sabotagens e funções especiais. O projeto é **sem fins lucrativos**, criado de forma experimental **com auxílio de Inteligência Artificial** e inspirado em jogos do gênero, especialmente **Among Us**.
 
@@ -38,6 +38,12 @@ A tripulação recebe várias funções de apoio, enquanto os Infiltrados també
 Predefinição focada nos Infiltrados. Em partidas com três Infiltrados, os três começam como **Parasitas**. As demais funções de Infiltrado ficam com **25% de chance**, enquanto Parasita fica em **100%**.
 
 As configurações continuam editáveis manualmente pelo host; ao alterar valores, a sala deixa de corresponder exatamente à predefinição original.
+
+### Espaços personalizados
+
+A aba **Predefinições** oferece três espaços para salvar, carregar, substituir, renomear, descrever e apagar conjuntos completos de configurações. A descrição aceita até 50 caracteres. O modo de jogo e a privacidade atuais não fazem parte do conjunto salvo e são preservados ao carregar.
+
+Os espaços funcionam sem login e ficam salvos no navegador. Quando o jogador entra em uma conta, eles passam a integrar o perfil existente e sincronizam entre dispositivos.
 
 ---
 
@@ -227,6 +233,8 @@ A versão 0.4b-s1 adiciona **Minha conta** ao menu inicial. O cadastro é opcion
 - O navegador conversa apenas com as rotas `/api/account/*` do Nave Zero; somente o backend acessa diretamente o Supabase.
 
 O perfil local do navegador e o perfil autenticado são mantidos separados. Ao sair da conta, o jogo restaura o perfil local sem apagar os dados salvos no servidor.
+
+Os espaços personalizados de Predefinições usam o armazenamento local para convidados e o perfil da conta para sincronização entre dispositivos.
 
 ---
 

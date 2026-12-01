@@ -17,3 +17,10 @@ test('Snapshot 73 integra Barulhento e Juiz sem recriar os sistemas de função/
   assert.match(html, /O Juiz se pronunciou! 👨‍⚖️/);
   assert.match(server, /noisyDuration:\[5,15\].*judgeTaskPct:\[0,100\]/s);
 });
+
+
+test('a apresentação do Juiz usa uma única origem para o emoji em todas as traduções', () => {
+  assert.match(html, /p\.function==='judge'\?'👨‍⚖️ '\+stripLeadingRoleEmojis\(message\)/);
+  assert.match(html, /raw=hasI18nKey\(descKey\)\?stripLeadingRoleEmojis\(t\(descKey\)\):''/);
+  assert.match(html, /function stripLeadingRoleEmojis\(text\)/);
+});

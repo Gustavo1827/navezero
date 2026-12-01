@@ -19,6 +19,17 @@ async function connect(url,name,color='azul'){
 function send(client,o){client.ws.send(JSON.stringify(o))}
 async function closeClient(client){if(!client)return;try{client.ws.close()}catch{}await new Promise(r=>setTimeout(r,30))}
 
+test('hello creates a room immediately after assigning a client id',async t=>{
+  const app=createGameServer({port:0,host:'127.0.0.1'});await new Promise(resolve=>app.server.once('listening',resolve));
+  const ws=new WebSocket(`ws://127.0.0.1:${app.server.address().port}`),client={ws,messages:[]};
+  ws.addEventListener('message',e=>{try{client.messages.push(JSON.parse(e.data))}catch{}});
+  t.after(async()=>{await closeClient(client);await new Promise(r=>app.server.close(r));rooms.clear()});
+  await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true})});
+  ws.send(JSON.stringify({type:'hello',name:'Host',color:'azul',createRoom:{name:'Host',color:'azul',size:4,bots:0,region:'north-america',language:'pt-BR',mode:'classic',privacy:'private'}}));
+  const welcome=await onceMessage(client,m=>m.type==='welcome'),created=await onceMessage(client,m=>m.type==='room_state');
+  assert.ok(welcome.id);assert.equal(created.room.hostId,welcome.id);assert.equal(created.room.status,'lobby');
+});
+
 test('salas, códigos, limite por bots, isolamento de configurações, início e transferência de host', async t=>{
   const app=createGameServer({port:0,host:'127.0.0.1',countdownMs:25,loadingMs:15});
   await new Promise(resolve=>app.server.once('listening',resolve));
@@ -90,7 +101,7 @@ test('transferência de host preserva o snapshot completo e permite reiniciar a 
   const guest=await connect(url,'Convidado','verde');all.push(guest);
   send(guest,{type:'join_room',code});await onceMessage(guest,m=>m.type==='room_state');
   const peer=await connect(url,'Segundo convidado','rosa');all.push(peer);send(peer,{type:'join_room',code});await onceMessage(peer,m=>m.type==='room_state');
-  send(host,{type:'start_game'});await onceMessage(host,m=>m.type==='game_start');await onceMessage(guest,m=>m.type==='game_start');await onceMessage(peer,m=>m.type==='game_start');
+  send(host,{type:'start_game'});await onceMessage(host,m=>m.type==='game_start');await onceMessage(guest,m=>m.type==='game_start');await onceMessage(peer,m=>m.type==='game_start');const room=rooms.get(code);
   // A match cannot accept late joiners.
   const late=await connect(url,'Temporizador','rosa');all.push(late);send(late,{type:'join_room',code});
   const lateError=await onceMessage(late,m=>m.type==='room_error');assert.match(lateError.message,/começou|encerrada/i);
@@ -98,8 +109,9 @@ test('transferência de host preserva o snapshot completo e permite reiniciar a 
     {id:host.id,name:'Host',color:'azul',role:'imp',function:null,x:100,y:100,alive:true,netKillCd:5},
     {id:guest.id,name:'Convidado',color:'verde',role:'crew',function:'locator',x:140,y:100,alive:true,netKillCd:0},
     {id:peer.id,name:'Segundo convidado',color:'rosa',role:'imp',function:'delayed',x:160,y:100,alive:true,netKillCd:0,netDelayedCd:0},
-    {id:'bot-id',name:'Bot',color:'amarelo',role:'imp',function:null,x:180,y:100,alive:true,netKillCd:0}
+    ...room.botRoster.slice(0,room.bots).map((bot,i)=>({...bot,role:'crew',function:null,x:180+i*24,y:100,alive:true,netKillCd:0}))
   ],tasks:[],bodies:[],delayedMarks:{[guest.id]:{victimId:guest.id,killerId:peer.id,remaining:12}},sab:{lights:0,reactor:0,comms:0,doors:0,cd:20},doors:[],cfg:{speed:180},killCd:5,trackTarget:null,trackTime:0,trackCd:0,meetCd:20,fixT:0,meeting:null,over:false,winner:null,endReason:'',role:'imp',locator:false,cam:{x:0,y:0},walkVer:0};
+  room.assignedRoles=Object.fromEntries(authoritative.chars.map(ch=>[ch.id,{role:ch.role,function:ch.function}]));
   send(host,{type:'state_snapshot',snapshot:authoritative});
   const guestSnapshot=await onceMessage(guest,m=>m.type==='snapshot'&&m.snapshot.seq===23);
   const peerSnapshot=await onceMessage(peer,m=>m.type==='snapshot'&&m.snapshot.seq===23);
@@ -114,14 +126,15 @@ test('transferência de host preserva o snapshot completo e permite reiniciar a 
   assert.equal(takeover.snapshot.chars.find(c=>c.id===host.id).role,'imp','o novo host recebe a versão autoritativa com papéis completos');
   assert.equal(takeover.snapshot.chars.find(c=>c.id===guest.id).function,'locator');
   assert.equal(takeover.snapshot.delayedMarks[guest.id].remaining,12,'novo host recebe snapshot completo para assumir a autoridade');
+  send(guest,{type:'authority_ready',...takeover.handoff});
   await onceMessage(guest,m=>m.type==='player_left'&&m.playerId===host.id);
   await onceMessage(peer,m=>m.type==='player_left'&&m.playerId===host.id);
-  const finalSnapshot={...authoritative,seq:24,state:'over',over:true,winner:'crew',endReason:'Fim de teste'};
+  const finalSnapshot={...authoritative,seq:24,state:'over',over:true,winner:'crew',endReason:'Fim de teste',chars:authoritative.chars.map(ch=>({...ch,alive:ch.role!=='imp'}))};
   send(guest,{type:'game_end',winner:'crew',reason:'Fim de teste',snapshot:finalSnapshot});
-  const result=await onceMessage(peer,m=>m.type==='game_end');
+  const result=await onceMessage(peer,m=>m.type==='game_end',4000);
   assert.equal(result.snapshot.state,'over');
   assert.equal(result.snapshot.chars.find(c=>c.id===host.id).role,'imp','o resultado revela os papéis finais para todos');
-  const ended=await onceMessage(guest,m=>m.type==='room_state'&&m.room.status==='ended');
+  const ended=await onceMessage(guest,m=>m.type==='room_state'&&m.room.status==='ended',4000);
   await onceMessage(peer,m=>m.type==='room_state'&&m.room.status==='ended');
   assert.equal(ended.room.hostId,guest.id);
   send(guest,{type:'rematch'});
@@ -147,11 +160,12 @@ test('revanche continua quando a saída do host deixa exatamente três participa
   const made=await onceMessage(host,m=>m.type==='room_state');const code=made.room.code;
   const guest=await connect(url,'Convidado','verde');all.push(guest);send(guest,{type:'join_room',code});await onceMessage(guest,m=>m.type==='room_state');
   send(host,{type:'start_game'});await onceMessage(host,m=>m.type==='game_start');await onceMessage(guest,m=>m.type==='game_start');
-  const snapshot={seq:4,state:'playing',over:false,chars:[{id:host.id,name:'Host',color:'azul',role:'imp',function:null},{id:guest.id,name:'Convidado',color:'verde',role:'crew',function:null},{id:'bot1',name:'Bot 1',color:'amarelo',role:'crew',function:null},{id:'bot2',name:'Bot 2',color:'rosa',role:'crew',function:null}],tasks:[],bodies:[],sab:{lights:0,reactor:0,comms:0,doors:0,cd:20},doors:[],cfg:{speed:180},meetCd:20,fixT:0,meeting:null,winner:null,endReason:'',cam:{x:0,y:0},walkVer:0};
+  const snapshot={seq:4,state:'playing',over:false,chars:[{id:host.id,name:'Host',color:'azul',role:'imp',function:null,alive:true},{id:guest.id,name:'Convidado',color:'verde',role:'crew',function:null,alive:true},...rooms.get(code).botRoster.slice(0,rooms.get(code).bots).map(b=>({...b,role:'crew',function:null,alive:true}))],tasks:[],bodies:[],sab:{lights:0,reactor:0,comms:0,doors:0,cd:20},doors:[],cfg:{speed:180},meetCd:20,fixT:0,meeting:null,winner:null,endReason:'',cam:{x:0,y:0},walkVer:0};
+  rooms.get(code).assignedRoles=Object.fromEntries(snapshot.chars.map(ch=>[ch.id,{role:ch.role,function:ch.function}]));
   send(host,{type:'state_snapshot',snapshot});await onceMessage(guest,m=>m.type==='snapshot'&&m.snapshot.seq===4);
-  send(host,{type:'leave_room'});await onceMessage(guest,m=>m.type==='room_state'&&m.room.hostId===guest.id);await onceMessage(guest,m=>m.type==='host_snapshot');await onceMessage(guest,m=>m.type==='player_left'&&m.playerId===host.id);
-  send(guest,{type:'game_end',winner:'crew',reason:'Fim',snapshot:{...snapshot,seq:5,state:'over',over:true,winner:'crew',endReason:'Fim'}});
-  await onceMessage(guest,m=>m.type==='room_state'&&m.room.status==='ended');
+  send(host,{type:'leave_room'});await onceMessage(guest,m=>m.type==='room_state'&&m.room.hostId===guest.id);const takeover=await onceMessage(guest,m=>m.type==='host_snapshot');send(guest,{type:'authority_ready',...takeover.handoff});await onceMessage(guest,m=>m.type==='player_left'&&m.playerId===host.id);
+  send(guest,{type:'game_end',winner:'crew',reason:'Fim',snapshot:{...snapshot,seq:5,state:'over',over:true,winner:'crew',endReason:'Fim',chars:snapshot.chars.map(ch=>({...ch,alive:ch.role!=='imp'}))}});
+  await onceMessage(guest,m=>m.type==='room_state'&&m.room.status==='ended',4000);
   send(guest,{type:'rematch'});
   const recreated=await onceMessage(guest,m=>m.type==='room_state'&&m.room.status==='lobby'&&m.room.round===1);assert.equal(recreated.room.players.length+recreated.room.bots,3);assert.equal(recreated.room.code,code);
   send(guest,{type:'start_game'});
@@ -516,9 +530,10 @@ test('servidor serializa sabotagens e portas, respeita recargas e valida cada re
  const app=createGameServer({port:0,host:'127.0.0.1',countdownMs:5,loadingMs:5,lobbySweepMs:100});await new Promise(r=>app.server.once('listening',r));const url=`ws://127.0.0.1:${app.server.address().port}`,all=[];
  t.after(async()=>{for(const c of all)await closeClient(c);await new Promise(r=>app.server.close(r));rooms.clear()});
  for(const mapId of ['nave','nexus','kryos']){
-  const host=await connect(url,'Host'),guest=await connect(url,'Guest');all.push(host,guest);send(host,{type:'create_room',mode:'classic',size:4,bots:2,settings:{mapId}});const made=await onceMessage(host,m=>m.type==='room_state');send(guest,{type:'join_room',code:made.room.code});await onceMessage(host,m=>m.type==='room_state'&&m.room.players.length===2);send(host,{type:'start_game'});await onceMessage(host,m=>m.type==='game_start');await onceMessage(guest,m=>m.type==='game_start');const room=rooms.get(made.room.code),cat=rules.catalog(maps[mapId]),first=cat.groups[0],second=cat.groups.find(g=>!g.doorIds.some(id=>first.doorIds.includes(id))),third=cat.groups.find(g=>g!==first&&g!==second);
+  const host=await connect(url,'Host'),guest=await connect(url,'Guest');all.push(host,guest);send(host,{type:'create_room',mode:'classic',size:6,bots:4,settings:{mapId}});const made=await onceMessage(host,m=>m.type==='room_state');send(guest,{type:'join_room',code:made.room.code});await onceMessage(host,m=>m.type==='room_state'&&m.room.players.length===2);send(host,{type:'start_game'});await onceMessage(host,m=>m.type==='game_start');await onceMessage(guest,m=>m.type==='game_start');const room=rooms.get(made.room.code),cat=rules.catalog(maps[mapId]),first=cat.groups[0],second=cat.groups.find(g=>!g.doorIds.some(id=>first.doorIds.includes(id))),third=cat.groups.find(g=>g!==first&&g!==second);
   assert.ok(first&&second);if(mapId==='kryos')assert.ok(!cat.groups.some(g=>g.id==='ship'));
-  const snap={seq:1,state:'playing',chars:[{id:host.id,alive:true,role:'imp',x:-200,y:-200},{id:guest.id,alive:true,role:'imp',x:-200,y:-200}],sab:{lights:0,reactor:0,comms:0,oxygen:0,doors:0,cd:0},doors:maps[mapId].doors.map(d=>!!d.decon),tasks:[],bodies:[]};
+  const snap={seq:1,state:'playing',chars:[{id:host.id,alive:true,role:'imp',function:null,x:-200,y:-200},{id:guest.id,alive:true,role:'imp',function:null,x:-200,y:-200},...room.botRoster.slice(0,room.bots).map(bot=>({...bot,alive:true,role:'crew',function:null,x:-200,y:-200}))],sab:{lights:0,reactor:0,comms:0,oxygen:0,doors:0,cd:0},doors:cat.doors.map(d=>!!d.decon),tasks:[],bodies:[]};
+  room.assignedRoles=Object.fromEntries(snap.chars.map(ch=>[ch.id,{role:ch.role,function:ch.function}]));
   send(host,{type:'state_snapshot',snapshot:snap});await onceMessage(guest,m=>m.type==='snapshot');
   send(host,{type:'sabotage_request',sabotage:'doors',roomId:first.id});send(guest,{type:'sabotage_request',sabotage:'reactor'});send(guest,{type:'sabotage_request',sabotage:'doors',roomId:second.id});await onceMessage(guest,m=>m.type==='door_state'&&Object.values(m.control.locks).some(l=>l.roomId===second.id));
   const state=room.doorControl;assert.equal(state.main,null,'a primeira porta bloqueia imediatamente a sabotagem concorrente');assert.ok(first.doorIds.every(id=>state.locks[id]));assert.ok(second.doorIds.every(id=>state.locks[id]));

@@ -403,7 +403,7 @@ test('Instrutor é secreto até a morte, cria trilhas privadas e respeita Comuni
   assert.match(html, /action:'instructor_mark'/);
   assert.match(server, /'instructor_mark'/);
   assert.match(server, /s\.instructorTrails=\(s\.instructorTrails\|\|\[\]\)\.filter\(t=>String\(t\.targetId\)===String\(recipientId\)\|\|String\(t\.ownerId\)===String\(recipientId\)\)/);
-  assert.match(server, /if\(!s\.hns && !ended\)[\s\S]*?c\.role='crew';c\.function=null/);
+  assert.match(server, /if(!s\.hns && !ended)[\s\S]*?c\.role='crew';c\.function=null/);
 });
 
 test('Instrutor só pode selecionar jogadores vivos dentro da Distância para ações', () => {

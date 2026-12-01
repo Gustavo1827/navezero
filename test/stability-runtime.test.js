@@ -27,10 +27,10 @@ test('sabotage panel builds four working actions and respects cooldown',()=>{
 });
 test('stale vent panels recover and invalid vent routes are refused',()=>{
  const panel={hidden:false,classList:{toggle(){}}};const player={vent:'removed',ventAnim:{kind:'in'}};let recovered=false;
- run('refreshVentPanel',{isMinerHoleId:()=>false,G:{player},$:()=>panel,ventById:{},VENT_ADJ:{},exitVent:p=>{recovered=true;p.vent=null}})();
+ run('refreshVentPanel',{ensureVentNetworkCurrent:()=>{},isMinerHoleId:()=>false,G:{player},$:()=>panel,ventById:{},VENT_ADJ:{},exitVent:p=>{recovered=true;p.vent=null}})();
  assert.equal(recovered,true);assert.equal(player.ventAnim,null);assert.equal(player.vent,null);
- run('refreshVentPanel',{G:{player},$:()=>panel})();assert.equal(panel.hidden,true);
- const move=run('ventMove',{isMinerHoleId:()=>false,ventById:{destination:{}},VENT_ADJ:{}});
+ run('refreshVentPanel',{ensureVentNetworkCurrent:()=>{},G:{player},$:()=>panel})();assert.equal(panel.hidden,true);
+ const move=run('ventMove',{ensureVentNetworkCurrent:()=>{},isMinerHoleId:()=>false,ventById:{destination:{}},VENT_ADJ:{}});
  assert.equal(move({vent:'removed',ventMv:0},'destination'),false);
 });
 
