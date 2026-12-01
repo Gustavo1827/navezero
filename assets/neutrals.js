@@ -5,7 +5,7 @@ const NEUTRALS=(()=>{
  const isJester=ch=>classic()&&ch?.role==='neutral'&&ch.function==='jester';
  const winners=()=>[...new Set((Array.isArray(G.neutralWinnerIds)&&G.neutralWinnerIds.length?G.neutralWinnerIds:[G.neutralWinnerId]).filter(id=>typeof id==='string'&&id))];
  const victoryTitle=()=>t(winners().length>1?'neutral.teamVictoryPlural':'neutral.teamVictory');
- const count=()=>NET.inRoom?NET.room.players.length+NET.room.bots:G.freePlay&&G.chars.length?G.chars.length:15;
+ const count=()=>NET.inRoom?Math.max(Number(NET.room?.size)||0,NET.room.players.length+NET.room.bots):G.freePlay&&G.chars.length?G.chars.length:15;
  const limit=()=>Math.max(0,Math.floor(count()/3));
  let saved={};try{saved=JSON.parse(localStorage.getItem('nz_cfg')||'{}')}catch{}
  for(const [key,value,hi] of [['neutrals',0,5],['jesterMax',5,5],['jesterChance',100,100]]){CFG_DEF[key]=value;CFG_LIM[key]=[0,hi];CFG[key]=clamp(Number.isFinite(+saved[key])?Math.round(+saved[key]):value,0,hi);NET_SETTING_KEYS.push(key);ROOM_CFG_LABELS[key]={label:key,unit:key.endsWith('Chance')?'%':''}}
@@ -20,10 +20,12 @@ const NEUTRALS=(()=>{
   return cfg;
  };
  function ensureCapacity(config=CFG){
-  const changed=[],n=Math.max(0,Number(config.neutrals)||0);
+  const changed=[];
   const set=(key,value)=>{if(config[key]!==value){config[key]=value;changed.push(key)}};
-  for(const role of roles)set(role.chanceKey,Number(config[role.chanceKey])>0?100:0);
-  for(const role of roles)set(role.maxKey,Math.min(n,Math.max(0,Number(config[role.maxKey])||0)));
+  for(const role of roles){
+   set(role.maxKey,Math.min(Math.max(0,Number(config.neutrals)||0),Math.max(0,Math.round(Number(config[role.maxKey])||0))));
+   set(role.chanceKey,Math.max(0,Math.min(100,Math.round(Number(config[role.chanceKey])||0))));
+  }
   return changed;
  }
  ensureCapacity();
@@ -43,15 +45,21 @@ const NEUTRALS=(()=>{
   return oldLimit(key);
  };
  function row(box,key){
-  const [min,max]=cfgLimitFor(key),r=el('div','cfgrow'),top=el('div','cfgtop'),label=el('label','',t('neutral.'+key)),out=el('b');const input=document.createElement('input');input.type='range';input.className='range';input.id='neutral_'+key;label.htmlFor=input.id;input.min=min;input.max=max;input.step=1;CFG[key]=clamp(CFG[key],min,max);input.value=CFG[key];out.textContent=CFG[key]+(key==='jesterChance'?'%':'');input.disabled=cfgEditingLocked();input.addEventListener('input',()=>{if(input.disabled)return;CFG[key]=clamp(+input.value,min,max);if(key==='neutrals')for(const changedKey of ensureCapacity())netNoteRoomSetting(changedKey,CFG[changedKey]);out.textContent=CFG[key]+(key==='jesterChance'?'%':'');netNoteRoomSetting(key,CFG[key]);saveCfg()});top.append(label,out);r.append(top,input,el('small','',t('neutral.'+key+'Help')));box.append(r);
+  const [min,max]=cfgLimitFor(key),r=el('div','cfgrow'),top=el('div','cfgtop'),roleId=roles.find(x=>x.maxKey===key||x.chanceKey===key)?.id,labelText=key==='neutrals'?'Máximo de jogadores Neutros':roleId?roleLabelByFunction(roleId)+' · '+(key.endsWith('Chance')?'Peso no sorteio':'Máximo por função'):key,out=el('b'),label=el('label','',labelText);const input=document.createElement('input');input.type='range';input.className='range';input.id='neutral_'+key;label.htmlFor=input.id;input.min=min;input.max=max;input.step=1;CFG[key]=clamp(CFG[key],min,max);input.value=CFG[key];const unit=key.endsWith('Chance')?'%':'';out.textContent=CFG[key]+unit;input.disabled=cfgEditingLocked();input.addEventListener('input',()=>{if(input.disabled)return;CFG[key]=clamp(+input.value,min,max);if(key==='neutrals')for(const changedKey of ensureCapacity())netNoteRoomSetting(changedKey,CFG[changedKey]);out.textContent=CFG[key]+unit;netNoteRoomSetting(key,CFG[key]);saveCfg()});top.append(label,out);r.append(top,input,el('small','',key==='neutrals'?'Limite máximo de Neutros por partida. O total real também depende das funções elegíveis.':roleId?(key.endsWith('Chance')?'Peso relativo da função no sorteio. 0% desativa esta função.':'Quantidade máxima desta função nesta partida.') :''));box.append(r);
  }
  const oldBuild=buildCfgUI;buildCfgUI=function(){
-  if(!classic())return oldBuild();const neutral=G.cfgPage==='functions'&&G.cfgFunctionTab==='jester';
-  oldBuild();if(G.cfgPage==='settings'){const box=$('cfgRows');row(box,'neutrals');const comms=box.querySelector('[data-setting="commsExpanded"]');if(comms)box.append(comms)}if(neutral)$('cfgRows').append(el('small','cfgnote',t('neutral.capacityHelp',{count:Math.min(CFG.neutrals,limit())})));
-  const root=$('cfgFunctionTabs');let group=root.querySelector('.neutralGroup');if(!group){group=el('section','functionGroup neutralGroup');group.append(el('h3'),el('div','functionButtons'));const b=el('button','big alt');b.id='btnJesterSection';b.type='button';b.addEventListener('click',()=>{G.cfgFunctionTab='jester';setCfgPage('functions');Snd.click()});group.lastChild.append(b);root.append(group)}group.firstChild.textContent=t('neutral.category');$('btnJesterSection').textContent='🤡 '+roleLabelByFunction('jester');$('btnJesterSection').classList.toggle('alt',!neutral);
-  for(const key of ['neutrals','jesterMax','jesterChance'])ROOM_CFG_LABELS[key].label=t('neutral.'+key);
+  if(!classic())return oldBuild();
+  oldBuild();
+  if(G.cfgPage==='settings'){
+   const box=$('cfgRows');row(box,'neutrals');
+   const comms=box.querySelector('[data-setting="commsExpanded"]');if(comms)box.append(comms);
+  }
+  const root=$('cfgFunctionTabs');
+  let group=root.querySelector('.neutralGroup');
+  if(!group){group=el('section','functionGroup neutralGroup');group.append(el('h3'),el('div','functionButtons'));root.append(group)}
+  group.firstChild.textContent=t('neutral.category');
  };
- const oldLanguage=applyGameLanguage;applyGameLanguage=function(){const result=oldLanguage();for(const key of ['neutrals','jesterMax','jesterChance'])ROOM_CFG_LABELS[key].label=I18N['pt-BR']?.['neutral.'+key]||key;return result};
+ const oldLanguage=applyGameLanguage;applyGameLanguage=function(){const result=oldLanguage();for(const key of ['neutrals',...roles.flatMap(r=>[r.maxKey,r.chanceKey])])if(ROOM_CFG_LABELS[key])ROOM_CFG_LABELS[key].label=key;return result};
  const oldPanel=updateRolePanel;updateRolePanel=function(p){
   const host=$('roleName');if(p?.role!=='neutral'&&host._neutral){delete host._rolePanelKey;delete host._neutral}if(p?.role!=='neutral')return oldPanel(p);
   const key=USER_PREFS.language+'|neutral|'+p.function;if(host._rolePanelKey!==key){host._neutral=true;host._rolePanelKey=key;host.replaceChildren(el('span','roleTeam neutralText',t('role.teamNeutral')),el('span','roleSep',' • '),el('span','roleFunction',roleLabelByFunction(p.function)));$('rolePanel').setAttribute('aria-label',t('role.teamNeutral')+' · '+roleLabelByFunction(p.function))}

@@ -1,14 +1,14 @@
 /* Traditional emergency, Captain call and body report reuse one confirmed event per client. */
 'use strict';
 const MEETING_AUDIO=(()=>{
- const paths={emergency:'assets/audio/emergencia-padrao.mp3',captain:'assets/audio/botao-nave-zero.mp3',body:'assets/audio/AudioCutter_Among Us (Dead Body Reported) Sound Effect(M4A_128K).mp3'},raw={},buffers=new Map(),heard=new Set();let localSeq=0,active=null;
+ const paths={emergency:'assets/audio/emergencia-padrao.mp3',captain:'assets/audio/botao-nave-zero.mp3',body:'assets/audio/AudioCutter_Among Us (Dead Body Reported) Sound Effect(M4A_128K).mp3'},raw={},buffers=new Map(),heard=new Set(),pending=new Set();let localSeq=0,active=null;
  try{for(const id of JSON.parse(sessionStorage.getItem('nz_meeting_audio_seen_v1')||'[]'))heard.add(String(id))}catch{}
  function remember(id){heard.add(id);while(heard.size>64)heard.delete(heard.values().next().value);try{sessionStorage.setItem('nz_meeting_audio_seen_v1',JSON.stringify([...heard]))}catch{}}
- function preload(){for(const [kind,path]of Object.entries(paths))if(!raw[kind])raw[kind]=fetch(encodeURI(path)).then(r=>{if(!r.ok)throw Error('Meeting audio HTTP '+r.status);return r.arrayBuffer()}).catch(()=>null)}
+ function preload(){for(const [kind,path]of Object.entries(paths))if(!raw[kind])raw[kind]=fetch(encodeURI(path)).then(r=>{if(!r.ok)throw Error('Meeting audio HTTP '+r.status);return r.arrayBuffer()}).catch(()=>{delete raw[kind];return null})}
  async function play(id,kind){
-  if(!id||heard.has(id))return;remember(id);if(!Snd.on||Snd.volume<=0)return;Snd.init();if(!Snd.ctx)return;preload();const context=Snd.ctx,key=kind+'|'+context.sampleRate;
+  if(!id||heard.has(id)||pending.has(id))return;if(!Snd.on||Snd.volume<=0){remember(id);return}Snd.init();if(!Snd.ctx)return;preload();pending.add(id);setTimeout(()=>pending.delete(id),3000);const context=Snd.ctx,key=kind+'|'+context.sampleRate;
   try{let buffer=buffers.get(key);if(!buffer){const bytes=await raw[kind];if(!bytes)return;buffer=await context.decodeAudioData(bytes.slice(0));buffers.set(key,buffer)}if(!Snd.on||Snd.volume<=0||G.state!=='meeting'||G.M?.phase!=='intro'||G.M.audioEventId!==id)return;
-   if(active){try{active.stop()}catch{}}const source=context.createBufferSource(),gain=context.createGain();gain.gain.value=.18;source.buffer=buffer;source.connect(gain).connect(Snd.output());source.onended=()=>{source.disconnect();gain.disconnect();if(active===source)active=null};active=source;source.start();
+   if(active){try{active.stop()}catch{}}const source=context.createBufferSource(),gain=context.createGain();gain.gain.value=.18;source.buffer=buffer;source.connect(gain).connect(Snd.output());source.onended=()=>{source.disconnect();gain.disconnect();if(active===source)active=null};active=source;source.start();remember(id);
   }catch(error){console.warn('Áudio de reunião indisponível:',kind,error.message)}
  }
  function kind(meeting){return meeting?.reason==='body'?'body':meeting?.captainCallId?'captain':'emergency'}

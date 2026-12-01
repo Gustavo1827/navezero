@@ -8,19 +8,19 @@ const HOW_TO_PLAY=(()=>{
  overlay.innerHTML='<div class="card guideCard" role="dialog" aria-modal="true" aria-labelledby="guideTitle"><header class="guideHeader"><h2 id="guideTitle"></h2><button class="chip" id="guideClose" type="button"></button></header><p id="guideStatus" class="guideStatus" role="status"></p><nav id="guideTabs" class="guideTabs"></nav><article id="guideArticle" class="guideArticle" tabindex="0" aria-labelledby="guideArticleTitle"></article></div>';
  document.body.append(overlay);
  function label(key){const value=t('guide.'+key);if(value!=='guide.'+key)return value;return {title:'Como jogar',close:'Fechar',loading:'Carregando instruções…',error:'Não foi possível carregar as instruções.'}[key]}
- function strings(){return catalog?.strings[USER_PREFS.language]||catalog?.strings['pt-BR']}
+ function strings(){const localized=catalog?.strings?.[USER_PREFS.language]||{},fallback=catalog?.strings?.['pt-BR']||{};return Object.fromEntries((catalog?.categories||[]).map(id=>[id,localized[id]||fallback[id]||{label:id,title:id,paragraphs:[]}]))}
  function render(){
   button.textContent=label('title');$('guideTitle').textContent=label('title');$('guideClose').textContent=label('close');$('guideTabs').setAttribute('aria-label',label('title'));
   if(overlay.hidden)return;
   if(!catalog){$('guideStatus').textContent=label(pending?'loading':'error');return}
   $('guideStatus').textContent='';const data=strings(),tabs=$('guideTabs');
   if(!catalog.categories.includes(category))category=catalog.categories[0];
-  for(const id of catalog.categories){let b=tabs.querySelector('[data-guide-category="'+id+'"]');if(!b){b=el('button','chip');b.type='button';b.dataset.guideCategory=id;b.setAttribute('aria-controls','guideArticle');b.addEventListener('click',()=>{category=id;renderArticle();updateTabs();Snd.click()});tabs.append(b)}b.textContent=data[id].label||data[id].title;b.setAttribute('aria-pressed',String(category===id))}
+  for(const id of catalog.categories){let b=tabs.querySelector('[data-guide-category="'+id+'"]');if(!b){b=el('button','chip');b.type='button';b.dataset.guideCategory=id;b.setAttribute('aria-controls','guideArticle');b.addEventListener('click',()=>{category=id;renderArticle();updateTabs();Snd.click()});tabs.append(b)}b.textContent=data[id]?.label||data[id]?.title||id;b.setAttribute('aria-pressed',String(category===id))}
   renderArticle();
  }
  function updateTabs(){for(const b of $('guideTabs').children)b.setAttribute('aria-pressed',String(b.dataset.guideCategory===category))}
  function renderArticle(){
-  const data=strings()?.[category];if(!data)return;const article=$('guideArticle');article.replaceChildren();const h=el('h3','',data.title);h.id='guideArticleTitle';article.append(h);
+  const data=strings()?.[category]||{title:category,paragraphs:[]};const article=$('guideArticle');article.replaceChildren();const h=el('h3','',data.title);h.id='guideArticleTitle';article.append(h);
   for(const paragraph of data.paragraphs)article.append(el('p','',paragraph));
   if(category==='maps'){const gallery=el('div','guideMaps');for(const map of Object.values(MAP_LIBRARY)){const figure=el('figure'),img=document.createElement('img');img.src=map.icon;img.alt=translateRuntimeText(map.name);img.loading='lazy';img.style.cssText='width:100%;height:auto;max-height:180px;object-fit:contain';figure.append(img,el('figcaption','',translateRuntimeText(map.name)+' — '+translateRuntimeText(map.subtitle)));gallery.append(figure)}article.append(gallery)}
   if(category==='roles'){

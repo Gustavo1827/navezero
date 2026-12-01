@@ -3,16 +3,21 @@
 (function(root,factory){const rules=factory(typeof module==='object'&&module.exports?require('./match-rules'):root.NZMatchRules);if(typeof module==='object'&&module.exports)module.exports=rules;else root.NZNeutralRules=rules})(globalThis,(MatchRules)=>{
  const kinds=new Set(['worker','pyromancer','child','shifter']);
  const roles=['jester','worker','pyromancer','child','shifter'];
- function capacity(count,settings){const total=Math.max(0,Math.floor(Number(settings.neutrals)||0)),limit=Math.floor(count/3),available=roles.reduce((n,role)=>n+(Number(settings[role+'Chance'])===100?Math.max(0,Math.floor(Number(settings[role+'Max'])||0)):0),0);return{total,available,limit,valid:total<=limit&&available>=total}}
- function shuffled(values,random){const a=values.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
- function createPlan(ids,settings,random=Math.random){
-  const order=shuffled([...new Set(ids)],random),check=capacity(order.length,settings),total=check.total,caps={};
-  if(!check.valid)throw Object.assign(new Error('neutral_capacity'),check);
-  for(const role of roles)if(Number(settings[role+'Chance'])===100)caps[role]=Math.min(total,Math.max(0,Math.floor(Number(settings[role+'Max'])||0)));
-  const selected=[];while(selected.length<total){for(const role of shuffled(roles.filter(role=>caps[role]>0),random)){if(selected.length===total)break;selected.push(role);caps[role]--}}
-  return{order,roles:selected};
+ function capacity(count,settings){
+  const limit=Math.floor(Math.max(0,Number(count)||0)/3),maximum=Math.min(limit,Math.max(0,Math.floor(Number(settings.neutrals)||0)));
+  const eligible=roles.map(role=>({role,weight:Math.max(0,Math.min(100,Number(settings[role+'Chance'])||0)),max:Math.max(0,Math.floor(Number(settings[role+'Max'])||0))})).filter(x=>x.weight>0&&x.max>0);
+  const available=eligible.reduce((n,x)=>n+x.max,0),total=Math.min(maximum,available);
+  return{total,maximum,available,limit,eligible,valid:true};
  }
- function assignments(plan,chars){const crew=new Set(chars.filter(c=>c.role!=='imp').map(c=>c.id));return Object.fromEntries(plan.order.filter(id=>crew.has(id)).slice(0,plan.roles.length).map((id,i)=>[id,plan.roles[i]]))}
+ function shuffled(values,random){const a=values.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
+ function weightedRole(eligible,random){const total=eligible.reduce((n,x)=>n+x.weight,0);if(!(total>0))return null;let pick=Math.min(.999999999,Math.max(0,random()))*total;for(const item of eligible){pick-=item.weight;if(pick<0)return item}return eligible[eligible.length-1]||null}
+ function createPlan(ids,settings,random=Math.random){
+  const order=shuffled([...new Set(ids)],random),check=capacity(order.length,settings),caps=Object.fromEntries(check.eligible.map(x=>[x.role,x.max])),weights=Object.fromEntries(check.eligible.map(x=>[x.role,x.weight])),selected=[],maxTotal=check.total;
+  const roll=maxTotal>1?Math.max(0,Math.min(.999999999,Number(random())||0)):0,target=maxTotal>0?1+Math.floor(roll*maxTotal):0;
+  while(selected.length<target){const eligible=roles.filter(role=>(caps[role]||0)>0&&(weights[role]||0)>0).map(role=>({role,weight:weights[role]})),chosen=weightedRole(eligible,random);if(!chosen)break;selected.push(chosen.role);caps[chosen.role]--}
+  return{order,roles:selected,maximum:check.maximum,total:selected.length};
+ }
+ function assignments(plan,chars){const crew=new Set(chars.filter(c=>c.role==='crew').map(c=>c.id)),ids=plan.order.filter(id=>crew.has(id)).slice(0,plan.roles.length);return Object.fromEntries(ids.map((id,i)=>[id,plan.roles[i]]))}
 
  class Ledger{
   constructor({clock=()=>Date.now(),near,ray,tasksFor,nonce=()=>{const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);return Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')}}){Object.assign(this,{clock,near,ray,tasksFor,nonce});this.records=new Map();this.seen=new Set();this.meeting=0;this.inMeeting=false;this.winner=null;this.revision=0;this.deaths=new Map();this.events=[]}

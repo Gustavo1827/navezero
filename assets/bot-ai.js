@@ -136,7 +136,7 @@ function updateNPC(ch,dt){
   if(ch.role==='crew'&&G.state==='playing'&&G.gt>20&&ch.ai&&G.gt>(ch.ai.nextTaskEncourage||45)&&Math.random()<dt*.015){const left=G.tasks.filter(t=>!t.fake&&!t.done).length;ch.ai.nextTaskEncourage=G.gt+rand(25,55);if(left>0){if(left<=5)npcSay(ch,'Faltam poucas tarefas, vamos!');else if(Math.random()<.5)npcSay(ch,'Vamos fazer tarefas para vencer!');else npcSay(ch,'Mortos, façam as suas tarefas!')}}
   const ai=ch.ai;botLocatorThink(ch,dt);
   if(ch.function==='miner'&&minerBotThink(ch,dt))return;
-  if(ch.function==='metamorph'&&ch.role==='imp'&&!ch.morphAppearance&&!ch.morphTransition&&ch.morphCd<=0&&Math.random()<dt*.18){const target=shuffle(G.chars.filter(c=>npcCanSeeChar(ch,c)))[0];if(target)beginMorph(ch,target)}
+  if(ch.function==='metamorph'&&ch.role==='imp'&&!ch.morphAppearance&&!ch.morphTransition&&ch.morphCd<=0&&Math.random()<dt*.18){const target=shuffle(G.chars.filter(c=>c!==ch&&c.alive&&npcCanSeeChar(ch,c)&&!hasWitness(ch,c)))[0];if(target)beginMorph(ch,target)}
   if(ch.morphTransition)return;
   const paramedicBusy=ch.function==='paramedic'&&ch.role==='crew'&&paramedicBotThink(ch,dt);const seerBusy=ch.function==='seer'&&ch.role==='crew'&&seerBotThink(ch,dt);const cleanerBusy=ch.function==='cleaner'&&ch.role==='imp'&&cleanerBotThink(ch,dt);const parasiteBusy=ch.function==='parasite'&&ch.role==='imp'&&parasiteBotThink(ch,dt);const spectralBusy=ch.function==='spectral'&&ch.role==='imp'&&spectralBotThink(ch,dt);
   if(ch.function==='marionette'&&ch.role==='imp'&&ch.alive&&!ch.controlTargetId&&(ch.controlCd||0)<=0&&G.state==='playing'&&!G.M&&Math.random()<dt*.08){const target=controlTargetFor(ch);if(target&&!hasWitness(ch,target))startControl(ch,target)}
@@ -157,7 +157,7 @@ function updateNPC(ch,dt){
       const g=ai.goal;
       if(g.type==='body'){
         if(!G.bodies.includes(g.b)){ai.state='idle';ai.wait=.3;break}
-        if(dist(ch,g.b)<=actionDistancePx('report')&&losClear(ch.x,ch.y,g.b.x,g.b.y)){ch.moving=false;callMeeting(ch,'body',g.b);return}
+        if(dist(ch,g.b)<=actionDistancePx('report')&&losClear(ch.x,ch.y,g.b.x,g.b.y)){ch.moving=false;callMeeting(ch,'body',g.b);if(G.state==='meeting')return;ai.bodyRetryAt=ai.bodyRetryAt||{};ai.bodyRetryAt[g.b.id]=G.gt+4;ai.bodySeen=null;ai.goal=null;ai.path=[];ai.state='idle';ai.wait=.5;return}
       }
       if(g.type==='seer_body'){if(!G.bodies.includes(g.b)){ai.state='idle';ai.wait=.3;break}if(dist(ch,g.b)<=actionDistancePx('seer')&&losClear(ch.x,ch.y,g.b.x,g.b.y)){ch.moving=false;if(inspectBody(ch,g.b)){ai.seerReportBody=String(g.b.id);ai.bodySeen=null;return}}}
       if(g.type==='clean_body'){if(!G.bodies.includes(g.b)){ai.state='idle';ai.wait=.3;break}if(dist(ch,g.b)<actionDistancePx('cleaner')&&losClear(ch.x,ch.y,g.b.x,g.b.y)){ch.moving=false;cleanBody(ch,g.b);return}}
@@ -180,7 +180,7 @@ function makeNPC(name,color){
     reactT:0,bodySeen:null,ignore:new Set(),seen:{},trail:[],speed:CFG.speed*(0.88+Math.random()*.18),wanderP:.15+Math.random()*.25,skipW:.5+Math.random()*1.3,
     killCd:c.netKillCd,huntPause:0,hunt:null,huntT:1,repT:0,sabT:3,fix:null,witnessOf:null,lastVote:null,
     pers:pick(Object.keys(PERS)),susp:{},reasons:{},hist:{},my:[],ling:{},follow:{},scanT:{},incidents:0,nextEm:0,
-    vents:[],ventSaw:null,cleanSaw:null,cleanMysteries:[],reviveSaw:null,seerClue:null,seerReportBody:null,spectralSeen:null,spectralMysteries:[],guardianReceived:null,guardianBlocked:null,guardianAttackSourceId:null,observerMap:{},instructorTrailHints:[],alerted:new Set(),ventHops:0,ventT:0,ventStay:0,sayT:0,bodiesFound:[],sabs:[],heard:[],avoid:null};
+    vents:[],ventSaw:null,cleanSaw:null,cleanMysteries:[],reviveSaw:null,seerClue:null,seerReportBody:null,bodyRetryAt:{},spectralSeen:null,spectralMysteries:[],guardianReceived:null,guardianBlocked:null,guardianAttackSourceId:null,observerMap:{},instructorTrailHints:[],alerted:new Set(),ventHops:0,ventT:0,ventStay:0,sayT:0,bodiesFound:[],sabs:[],heard:[],avoid:null};
   return c;
 }
 
@@ -244,7 +244,7 @@ function perceive(ch){
   const R=npcVisionRange(ch);
   if(!ai.reactT){
     for(const b of G.bodies){
-      if(ai.ignore.has(b.id))continue;
+      if(ai.ignore.has(b.id)||Number(ai.bodyRetryAt?.[b.id])>G.gt)continue;
       if(ch.function==='paramedic'&&validReviveBodyFor(ch,b,Math.max(R,actionDistancePx('paramedic'))))continue;if(ch.function==='seer'&&(ch.seerCd||0)<=0&&!ch.seerPending){ai.bodySeen=b;break}
       if(MATCH_UPDATE.allowed()&&npcCanSeePoint(ch,b.x,b.y)){ai.bodySeen=b;ai.reactT=ai.witnessOf?.5:rand(5,12)/10;break}
     }
@@ -347,7 +347,7 @@ function onArrive(ch){
     ai.state='work'; ai.work=ai.workMax=g.type==='fix'?rand(40,60)/10:rand(g.t?.category==='long'?60:35,g.t?.category==='long'?100:75)/10; ch.moving=false;
     ch.face=stationPos(g.s.id).x>=ch.x?1:-1; return;
   }
-  if(g.type==='body'){ if(G.bodies.includes(g.b))callMeeting(ch,'body',g.b); else {ai.state='idle';ai.wait=.3} return }
+  if(g.type==='body'){if(!G.bodies.includes(g.b)){ai.goal=null;ai.path=[];ai.state='idle';ai.wait=.3;return}if(dist(ch,g.b)<=actionDistancePx('report')&&losClear(ch.x,ch.y,g.b.x,g.b.y)){callMeeting(ch,'body',g.b);if(G.state!=='meeting'){ai.goal=null;ai.path=[];ai.state='idle';ai.wait=.5}}else{ai.goal=null;ai.path=[];ai.state='idle';ai.wait=.5;ai.bodySeen=g.b;ai.reactT=.5}return}
   ai.state='idle';
   if(g.type==='cafe'||g.type==='cafeCall'){
     ai.wait=1.2;
@@ -381,11 +381,12 @@ function finishWork(ch){
 }
 
 function reactToBody(ch){
-  if(!MATCH_UPDATE.allowed())return;const ai=ch.ai, b=ai.bodySeen; if(!b||!G.bodies.includes(b))return;
+  if(!MATCH_UPDATE.allowed())return;const ai=ch.ai,b=ai.bodySeen;if(!b||!G.bodies.includes(b))return;
   if(ch.role==='crew'){ai.bodiesFound.push({id:b.id,room:b.room,gt:G.gt}); if(ai.bodiesFound.length>4)ai.bodiesFound.shift(); ai.avoid={room:b.room,until:G.gt+60}; npcSay(ch,pick(['Um corpo!','Alguém viu quem passou por aqui?','Chamem todo mundo!']))}
   if(ch.role==='imp'&&Math.random()>.2){ai.ignore.add(b.id);return}
-  ai.hunt=null; const bt={x:clamp(Math.floor(b.x/TILE),0,COLS-1),y:clamp(Math.floor((b.y+OFF_Y)/TILE),0,ROWS-1)};
-  if(!goTo(ch,{type:'body',b},(x,y)=>Math.abs(x-bt.x)+Math.abs(y-bt.y)<=1))callMeeting(ch,'body',b);
+  ai.hunt=null;const reportRange=actionDistancePx('report'),canReportFrom=(x,y)=>{const px=x*TILE+TILE/2,py=y*TILE+TILE/2-OFF_Y;return Math.hypot(px-b.x,py-b.y)<=reportRange&&losClear(px,py,b.x,b.y)};
+  if(Math.hypot(ch.x-b.x,ch.y-b.y)<=reportRange&&losClear(ch.x,ch.y,b.x,b.y)){callMeeting(ch,'body',b);return}
+  if(!goTo(ch,{type:'body',b},canReportFrom)){ai.bodyRetryAt=ai.bodyRetryAt||{};ai.bodyRetryAt[b.id]=G.gt+4;ai.bodySeen=null;ai.state='idle';ai.goal=null;ai.path=[];ai.wait=.5;}
 }
 
 function ventWitnesses(v,who){   // tripulantes vivos que realmente enxergam a boca do duto
@@ -436,7 +437,7 @@ function ventUpdate(ch,dt){
   if(ch.role==='imp'){ai.sabT-=dt; if(ai.sabT<=0){ai.sabT=1.2; if(G.gt>45&&G.sab.cd<=0&&Math.random()<.07)aiSabotage(ch)}}
   if(ch.ventAnim||ch.ventMv>0)return;
   ai.ventT-=dt; if(ai.ventT>0)return; ai.ventT=rand(6,11)/10;
-  if(ai.ventHops>0){ai.ventHops--; ventMove(ch,pick(VENT_ADJ[ch.vent])); return}
+  if(ai.ventHops>0){ai.ventHops--; ventMove(ch,pick(ventOptions(ch))); return}
   const v=ventById[ch.vent];
   if(ventWitnesses(v,ch).length===0||Math.random()<.1||(ai.ventStay=(ai.ventStay||0)+1)>8)exitVent(ch);
 }
@@ -799,7 +800,7 @@ function npcChoose(ch){
 
 function hideSeekBot(ch,dt,api){const {oldSay,locked,route,killer,hide,tasksAllowed}=api;
   const ai=ch.ai;if(!ai||!ch.alive)return;ai.hnsTalk=(ai.hnsTalk||0)-dt;if(ai.hnsTalk<=0){ai.hnsTalk=14+Math.random()*12;oldSay(ch,t(ch.role==='imp'?'hns.npcHunt':ch.vent?'hns.npcHidden':'hns.npcHide'))}if(locked(ch)){ch.moving=false;return}ch.netKillCd=Math.max(0,(ch.netKillCd||0)-abilityCooldownDelta(ch,dt));ai.hnsPlan=(ai.hnsPlan||0)-dt;
-  if(ch.vent){ch.moving=false;ai.hnsVentPlan=(ai.hnsVentPlan||0)-dt;if(!ch.ventAnim&&ch.ventMv<=0&&ai.hnsVentPlan<=0){ai.hnsVentPlan=1;const routes=(VENT_ADJ[ch.vent]||[]).map(id=>ventById[id]).filter(v=>v&&v.id!==ai.hnsPreviousVent),memory=ai.hnsThreat;if(routes.length&&(ch.hnsVentTime||0)>1.2&&!ai.hnsVentMoved){routes.sort((a,b)=>memory?dist(b,memory)-dist(a,memory):0);ai.hnsPreviousVent=ch.vent;if(ventMove(ch,routes[0].id))ai.hnsVentMoved=true}else if(G.gt-(ai.hnsHideAt||0)>=Math.min(3.5,CFG.hnsVentDuration-0.3)){exitVent(ch);ai.hnsPlan=0}}return}
+  if(ch.vent){ch.moving=false;ai.hnsVentPlan=(ai.hnsVentPlan||0)-dt;if(!ch.ventAnim&&ch.ventMv<=0&&ai.hnsVentPlan<=0){ai.hnsVentPlan=1;const routes=(ventOptions(ch)).map(id=>ventById[id]).filter(v=>v&&v.id!==ai.hnsPreviousVent),memory=ai.hnsThreat;if(routes.length&&(ch.hnsVentTime||0)>1.2&&!ai.hnsVentMoved){routes.sort((a,b)=>memory?dist(b,memory)-dist(a,memory):0);ai.hnsPreviousVent=ch.vent;if(ventMove(ch,routes[0].id))ai.hnsVentMoved=true}else if(G.gt-(ai.hnsHideAt||0)>=Math.min(3.5,CFG.hnsVentDuration-0.3)){exitVent(ch);ai.hnsPlan=0}}return}
   if(ch.role==='imp'){
    const targets=G.chars.filter(c=>c!==ch&&c.alive&&c.role==='crew'&&!c.vent&&(G.hns.alertRemaining>0||npcCanSeeChar(ch,c))).sort((a,b)=>dist(ch,a)-dist(ch,b)),victim=targets.find(v=>dist(ch,v)<=actionDistancePx('kill')&&losClear(ch.x,ch.y,v.x,v.y));
    if(victim&&ch.netKillCd<=0){doKill(ch,victim);return}
